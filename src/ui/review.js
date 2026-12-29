@@ -1,0 +1,68 @@
+import { $, api, attempt, button, copy, make, redraw } from "./dom.js";
+
+let commit = null, parts = null;
+const rejected = new Set(), decided = new Set();
+
+function lines(part) {
+  if (!part.lines.length) return make("p", { className: "quiet pad" }, "There is no text to show. The file is not text, is empty, or only its settings changed.");
+  const kind = { "+": "added", "-": "removed" };
+  return make("div", { className: "lines", tabIndex: 0, attributes: { role: "region", "aria-label": `Changes in ${part.path}` } }, ...part.lines.map(({ sign, before, after, text }) =>
+    make("div", { className: kind[sign] ?? "" }, make("span", { className: "number", attributes: { "aria-hidden": "true" } }, String(after ?? before ?? "")), make("span", { className: "sign" }, sign), make("code", {}, text))));
+}
+
+function partBox(part, redo) {
+  const out = rejected.has(part.id), done = decided.has(part.id);
+  const choose = reject => () => {
+    decided.add(part.id);
+    reject ? rejected.add(part.id) : rejected.delete(part.id);
+    redo();
+  };
+  const undo = () => { decided.delete(part.id); rejected.delete(part.id); redo(); };
+  const about = { attributes: { "aria-label": `Undo, ${part.path}` } };
+  return make("article", { className: out ? "part out" : "part" },
+    make("header", {}, make("span", { className: "path" }, part.path),
+      ...(done ? [make("span", { className: `tag ${out ? "bad" : "good"}` }, out ? "Rejected" : "Kept"), button("Undo", undo, "plain", { key: `a${part.id}`, ...about })]
+        : [button("Keep", choose(false), "outline", { key: `a${part.id}` }), button("Reject", choose(true), "plain", { key: `b${part.id}` })])),
+    lines(part));
+}
+
+const fact = (title, text) => make("li", {}, make("strong", {}, title), make("span", { className: "quiet" }, text));
+
+export function drawReview(issue, fresh, { go, openProject }) {
+  const { id, repo, fix, gone } = issue;
+  if (commit !== fix.commit || fresh) {
+    if (commit !== fix.commit) { rejected.clear(); decided.clear(); parts = null; }
+    commit = fix.commit;
+    attempt(async () => {
+      const loaded = await api.fixParts(id);
+      if (commit !== fix.commit) return;
+      parts = loaded;
+      if (!$("review").hidden) redo();
+    });
+  }
+  const redo = () => drawReview(issue, false, { go, openProject });
+  const keep = parts?.filter(part => !rejected.has(part.id)).map(part => part.id) ?? [];
+  const actions = fix.approved
+    ? [button("Open project", () => openProject(repo)), button("Set aside", () => attempt(() => api.setSkipped(id, true)), "plain", { title: "Frees this project for its next fix. You can bring it back later." })]
+    : [
+      button(rejected.size ? "Test the parts I kept" : "Approve fix", () => attempt(() => api.keepParts(id, keep)), "primary", { key: "approve", disabled: !keep.length }),
+      button("Open project", () => openProject(repo)),
+      button("Discard fix", () => { if (confirm("Discard this fix? The issue goes back to the list.")) attempt(() => api.discardFix(id)); }, "plain"),
+    ];
+  const text = `${fix.title}\n\n${fix.text}`;
+  redraw($("review"),
+    button("Back to home", () => go("home"), "link"),
+    make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, issue.title), make("p", { className: "lead" }, `${repo} #${issue.number}`))),
+    gone && make("p", { className: "notice" }, "This issue has since been closed or taken by someone else."),
+    fix.note && make("p", { className: "notice", attributes: { role: "alert" } }, fix.note),
+    make("p", { className: "say" }, fix.summary),
+    fix.rejected && make("p", { className: "quiet" }, `You left out ${fix.rejected === 1 ? "1 part" : `${fix.rejected} parts`} of the first version, so this summary may mention more than is here.`),
+    ...(parts ? parts.map(part => fix.approved ? make("article", { className: "part" }, make("header", {}, make("span", { className: "path" }, part.path)), lines(part)) : partBox(part, redo)) : [make("p", { className: "quiet" }, "Loading the changes")]),
+    make("ul", { className: "facts" }, fact("Tests passed", "The project’s own tests, with no internet"), fact("Second check passed", "Another model read the change"), fact("AI use is stated", "It is in the pull request text")),
+    fix.approved && make("h2", {}, "Pull request text"),
+    fix.approved && make("div", { className: "sheet pad report" }, text),
+    fix.approved && make("div", { className: "actions" }, button("Copy text", event => attempt(() => copy(event.target, text)))),
+    make("div", { className: "actions" }, ...actions),
+    make("p", { className: "quiet" }, fix.approved ? "The fix is kept on this computer. Opening the pull request from the app comes in a later version."
+      : rejected.size ? "The tests and the final check run again with only the parts you keep." : "Approving keeps the fix on this computer. Nothing is posted to GitHub."));
+}
