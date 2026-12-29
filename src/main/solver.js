@@ -61,26 +61,30 @@ async function planFiles(copies, repo, guide) {
   return files;
 }
 
+async function withExport(copies, repo, use) {
+  const source = await copies.export(repo);
+  try {
+    return await use(source);
+  } finally {
+    await rm(source, { recursive: true, force: true });
+  }
+}
+
+const branchOf = issue => `fix/issue-${issue.number}`;
+
 /** One agent understands and fixes the issue. It ends as fixed, or as stuck with the reason. */
 export async function solve({ issue, copies, sandbox, claude, plans, log, signal }) {
   const { repo } = issue;
   const image = `contributions-${randomUUID()}`;
   const stuck = (problem, extra = {}) => ({ status: "stuck", fix: { problem, ...extra } });
-  log("Getting a fresh copy");
-  const folder = await copies.start(repo, `fix/issue-${issue.number}`);
-  const inCopy = async use => {
-    const source = await copies.export(repo);
-    try {
-      return await use(source);
-    } finally {
-      await rm(source, { recursive: true, force: true });
-    }
-  };
+  log("Getting a fresh copy", 0);
+  const folder = await copies.start(repo, branchOf(issue));
+  const inCopy = use => withExport(copies, repo, use);
   const baseline = plan => inCopy(async source => {
-    log("Installing what the tests need");
+    log("Installing what the tests need", 0);
     const ready = await sandbox.prepare(image, source, plan, signal);
     if (!ready.passed) return stuck("What the project needs could not be installed, so its tests cannot run.", { output: ready.output });
-    log("Running the tests before the change");
+    log("Running the tests before the change", 0);
     const before = await sandbox.test(image, source, plan, [], signal);
     if (!before.passed) return stuck("The project's tests already fail before any change, so a fix cannot be proven.", { output: before.output });
   });
@@ -89,7 +93,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
     for (const remembered of plans[repo] ? [plans[repo], null] : [null]) {
       plan = remembered;
       if (!plan) {
-        log("Finding out how the project is tested");
+        log("Finding out how the project is tested", 0);
         plan = await claude.plan(await planFiles(copies, repo, issue.guide));
         if (!plan.possible) return stuck(`The project's tests cannot run here. ${plan.reason ?? ""}`.trim());
         if (!isSound(plan)) return stuck("Claude did not find a reliable way to run this project's tests.", { output: `${plan.install}\n${plan.test}` });
@@ -103,11 +107,11 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
 
     const { model, requests } = effort(issue);
     const session = randomUUID();
-    const places = shorten((await copies.search(repo, searchWords(issue))).split("\n").slice(0, 40).map(line => line.slice(0, 200)).join("\n"));
+    const places = shorten((await copies.places(repo, searchWords(issue))).split("\n").slice(0, 40).map(line => line.slice(0, 200)).join("\n"));
     const guide = issue.guide ? (await copies.read(repo, issue.guide).catch(() => ({ text: "" }))).text.slice(0, 6000) : "";
     let problems = "", reason = "";
     for (let attempt = 0; attempt <= RETRIES; attempt++) {
-      log(attempt ? `Correcting the fix, try ${attempt} of ${RETRIES}` : "Reading the code and writing a fix");
+      log(attempt ? `Correcting the fix, try ${attempt} of ${RETRIES}` : "Reading the code and writing a fix", 1);
       const answer = await claude.fix({ issue, folder, session, model, requests, places, guide, tests: plan.test, problems });
       const change = await copies.change(repo);
       if (!answer.solved) return stuck(`Claude could not solve it. ${answer.summary}`, { cause: answer.cause });
@@ -115,7 +119,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
       let found = problemsIn(change);
       reason = found.join(" ");
       if (!found.length) {
-        log("Running the project's tests");
+        log("Running the project's tests", 2);
         const after = await inCopy(source => sandbox.test(image, source, plan, change.removed, signal));
         if (!after.passed) {
           reason = "The project's tests fail with this change.";
@@ -123,7 +127,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
         }
       }
       if (!found.length) {
-        log("Checking the finished change");
+        log("Checking the finished change", 3);
         const review = await claude.review({ issue, change: change.diff, guide });
         if (review.ok) {
           const saved = await copies.keep(repo, review.title || issue.title);
@@ -140,6 +144,45 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
     if (error.stop) throw error;
     return stuck(error.message);
   } finally {
+    await sandbox.remove(image).catch(() => {});
+  }
+}
+
+/** Proves a fix again after the person rejected parts of it. If that fails, the whole fix stays as it was. */
+export async function recheck({ issue, copies, sandbox, claude, plans, log, signal }) {
+  const { repo, fix, keep } = issue;
+  const image = `contributions-${randomUUID()}`;
+  const plan = plans[repo];
+  const unchanged = note => ({ status: "fixed", keep: undefined, fix: { ...fix, note } });
+  if (!plan) return unchanged("The way to run this project's tests is no longer known, so the parts could not be checked on their own.");
+  let done = false;
+  try {
+    log("Installing what the tests need", 0);
+    await copies.goTo(repo, branchOf(issue), fix.base);
+    const ready = await withExport(copies, repo, source => sandbox.prepare(image, source, plan, signal));
+    if (!ready.passed) return unchanged("What the project needs could not be installed, so the parts could not be checked on their own.");
+    log("Leaving out the parts you rejected", 1);
+    await copies.applyParts(repo, fix, keep);
+    const change = await copies.change(repo);
+    const found = problemsIn(change);
+    if (found.length) return unchanged(`The parts you kept do not work on their own. ${found.join(" ")}`);
+    log("Running the project's tests", 2);
+    const after = await withExport(copies, repo, source => sandbox.test(image, source, plan, change.removed, signal));
+    if (!after.passed) return unchanged("The project's tests fail with only the parts you kept, so nothing was removed.");
+    log("Checking the finished change", 3);
+    const guide = issue.guide ? (await copies.read(repo, issue.guide).catch(() => ({ text: "" }))).text.slice(0, 6000) : "";
+    const review = await claude.review({ issue, change: change.diff, guide });
+    if (!review.ok) return unchanged(`The final check was not satisfied with only the parts you kept. ${review.problems.join(" ")}`.trim());
+    const saved = await copies.keep(repo, review.title || issue.title);
+    const all = (await copies.parts(repo, fix)).length;
+    done = true;
+    return { status: "fixed", keep: undefined, fix: { ...fix, ...saved, files: change.files, title: review.title, text: review.text, note: undefined, rejected: (fix.rejected ?? 0) + all - keep.length } };
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error.stop) throw error;
+    return unchanged(`The parts you kept could not be checked. ${error.message}`);
+  } finally {
+    if (!done) await copies.goTo(repo, branchOf(issue), fix.commit).catch(() => {});
     await sandbox.remove(image).catch(() => {});
   }
 }

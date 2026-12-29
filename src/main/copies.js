@@ -1,8 +1,26 @@
-import { mkdtemp } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { promisify } from "node:util";
+import { findProgram } from "./programs.js";
 import { git, Workspace } from "./workspace.js";
 
 const list = text => text.split("\0").filter(Boolean);
+
+const run = promisify(execFile);
+const decode = text => Buffer.from(text, "latin1").toString();
+
+function readPart(raw) {
+  const [, before, after] = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw) ?? [];
+  if (!before) return [];
+  let old = Number(before), now = Number(after);
+  return decode(raw).split("\n").slice(1, -1).map(line => {
+    const sign = line[0], text = line.slice(1);
+    if (sign === "-") return { sign, before: old++, text };
+    if (sign === "+") return { sign, after: now++, text };
+    return sign === " " ? { sign, before: old++, after: now++, text } : { sign, text: text.trim() };
+  });
+}
 
 /** The Solver's own clones, kept apart from the ones the person edits. Each fix is a branch. */
 export class Copies extends Workspace {
@@ -10,8 +28,7 @@ export class Copies extends Workspace {
     const folder = await this.open(repo);
     await git(folder, "fetch", "--quiet", "--prune", "origin");
     await git(folder, "remote", "set-head", "origin", "--auto");
-    await git(folder, "checkout", "--quiet", "--force", "-B", branch, "origin/HEAD");
-    await git(folder, "clean", "-ffdxq");
+    await this.goTo(repo, branch, "origin/HEAD");
     return folder;
   }
 
@@ -48,7 +65,40 @@ export class Copies extends Workspace {
     return { text, original };
   }
 
-  search(repo, words) {
+  /** The fix as git sees it: for each file its heading and its separate changes, byte for byte. */
+  async #patch(repo, { base, commit }) {
+    const folder = this.folder(repo);
+    const options = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, commit];
+    const { stdout } = await run(findProgram("git"), [...options, "--binary", "-U3"], { cwd: folder, encoding: "latin1", maxBuffer: 50_000_000, windowsHide: true });
+    const paths = list(await git(folder, ...options, "--name-only", "-z"));
+    return stdout.split(/^(?=diff --git )/m).filter(Boolean).flatMap((file, index) => {
+      const [heading, ...changes] = file.split(/^(?=@@ -)/m);
+      return (changes.length ? changes : [""]).map(raw => ({ path: paths[index], heading, raw }));
+    });
+  }
+
+  async parts(repo, fix) {
+    return (await this.#patch(repo, fix)).map(({ path, raw }, id) => ({ id, path, lines: readPart(raw) }));
+  }
+
+  async goTo(repo, branch, revision) {
+    await git(this.folder(repo), "checkout", "--quiet", "--force", "-B", branch, revision);
+    await git(this.folder(repo), "clean", "-ffdxq");
+  }
+
+  async applyParts(repo, fix, keep) {
+    const chosen = (await this.#patch(repo, fix)).filter((_, id) => keep.includes(id));
+    const patch = chosen.map(({ heading, raw }, index) => (chosen[index - 1]?.heading === heading ? "" : heading) + raw).join("");
+    const holder = await mkdtemp(join(this.root, "patch-"));
+    try {
+      await writeFile(join(holder, "patch"), patch, "latin1");
+      await git(this.folder(repo), "apply", "--index", "--whitespace=nowarn", join(holder, "patch"));
+    } finally {
+      await rm(holder, { recursive: true, force: true });
+    }
+  }
+
+  places(repo, words) {
     if (!words.length) return "";
     return git(this.folder(repo), "grep", "-nIF", "--max-count=3", ...words.flatMap(word => ["-e", word])).catch(() => "");
   }

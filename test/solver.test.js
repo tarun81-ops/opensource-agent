@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Copies } from "../src/main/copies.js";
 import { Sandbox, shorten } from "../src/main/sandbox.js";
-import { effort, isSound, problemsIn, searchWords, solve } from "../src/main/solver.js";
+import { effort, isSound, problemsIn, recheck, searchWords, solve } from "../src/main/solver.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
 const issue = { id: "a/b#7", repo: "a/b", number: 7, title: "add() subtracts", body: "`add` in `calc.py` returns the wrong sum", ease: 9, guide: null };
@@ -34,7 +34,8 @@ function setup({ onSolve, tests = [true, true], reviews = [{ ok: true, problems:
     review: async request => { calls.push(["review", request]); return reviews.shift(); },
   };
   const plans = {};
-  return { root, copies, calls, plans, run: () => solve({ issue, copies, sandbox, claude, plans, log: () => {} }) };
+  return { root, copies, calls, plans, run: () => solve({ issue, copies, sandbox, claude, plans, log: () => {} }),
+    again: (fix, keep) => recheck({ issue: { ...issue, fix, keep }, copies, sandbox, claude, plans, log: () => {} }) };
 }
 const repair = folder => writeFileSync(join(folder, "calc.py"), "def add(a, b):\n    return a + b\n");
 const names = calls => calls.map(([name]) => name);
@@ -179,4 +180,53 @@ test("long output keeps its end", () => {
   const text = shorten(`${"a line\n".repeat(5000)}FAILED here`);
   assert.ok(text.length <= 6000);
   assert.match(text, /FAILED here$/);
+});
+
+const far = Array.from({ length: 30 }, (_, index) => `x${index} = ${index}\n`).join("");
+const twoParts = {
+  extra: source => writeFileSync(join(source, "calc.py"), `def add(a, b):\n    return a - b\n${far}`),
+  onSolve: folder => {
+    writeFileSync(join(folder, "calc.py"), `def add(a, b):\n    return a + b\n${far.replace("x29 = 29", "x29 = 30")}`);
+    writeFileSync(join(folder, "caf\u00e9 test.py"), "assert True");
+  },
+};
+const good = { ok: true, problems: [], title: "Smaller", text: "New text" };
+
+test("a fix is shown in parts, with line numbers", async () => {
+  const { run, copies } = setup(twoParts);
+  const { fix } = await run();
+  const parts = await copies.parts("a/b", fix);
+  assert.deepEqual(parts.map(part => [part.id, part.path]), [[0, "caf\u00e9 test.py"], [1, "calc.py"], [2, "calc.py"]]);
+  assert.deepEqual(parts[1].lines.slice(0, 3), [
+    { sign: " ", before: 1, after: 1, text: "def add(a, b):" },
+    { sign: "-", before: 2, text: "    return a - b" },
+    { sign: "+", after: 2, text: "    return a + b" },
+  ]);
+  assert.equal(parts[0].lines.at(-1).sign, "\\");
+});
+
+test("keeping some parts tests and checks exactly those", async () => {
+  const { run, again, calls, copies } = setup({ ...twoParts, tests: [true, true, true], reviews: [good, good] });
+  const { fix } = await run();
+  calls.length = 0;
+  const result = await again(fix, [0, 1]);
+  assert.equal(result.status, "fixed");
+  assert.equal(result.fix.rejected, 1);
+  assert.equal(result.fix.title, "Smaller");
+  assert.notEqual(result.fix.commit, fix.commit);
+  assert.deepEqual(result.fix.files, ["caf\u00e9 test.py", "calc.py"]);
+  assert.deepEqual(names(calls), ["test", "review", "remove"]);
+  const { text } = await copies.version("a/b", result.fix, "calc.py");
+  assert.ok(text.includes("a + b") && text.includes("x29 = 29"));
+});
+
+test("when the kept parts fail the tests, the whole fix stays as it was", async () => {
+  const { run, again, copies } = setup({ ...twoParts, tests: [true, true, false], reviews: [good] });
+  const { fix } = await run();
+  const result = await again(fix, [2]);
+  assert.equal(result.status, "fixed");
+  assert.equal(result.fix.commit, fix.commit);
+  assert.match(result.fix.note, /tests fail/);
+  assert.match((await copies.version("a/b", result.fix, "calc.py")).text, /a \+ b/);
+  assert.match(git(copies.folder("a/b"), "rev-parse", "HEAD"), new RegExp(fix.commit));
 });
