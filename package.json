@@ -11,7 +11,8 @@
     "start": "npm run build && electron .",
     "test": "node --test test/*.test.js",
     "test:sandbox": "node test/sandbox.e2e.js",
-    "test:app": "npm run build && node test/app.e2e.js"
+    "test:app": "npm run build && node test/app.e2e.js",
+    "test:fix": "npm run build && node test/fix.e2e.js"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^6.0.1",

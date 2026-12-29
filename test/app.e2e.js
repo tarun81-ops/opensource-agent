@@ -1,83 +1,87 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import electron from "electron";
-import { _electron } from "playwright-core";
+import { app, check, claude, field, home, nav, page, PASSWORD, shot, terminalShows, unlock } from "./app-window.js";
 
-const home = mkdtempSync(join(tmpdir(), "contributions-app-"));
-const bin = join(home, "bin");
-mkdirSync(bin);
-if (existsSync(join(homedir(), ".pki"))) symlinkSync(join(homedir(), ".pki"), join(home, ".pki"));
-writeFileSync(join(home, ".profile"), `export PATH="${bin}:$PATH"\n`);
-const claude = (signedIn) => {
-  writeFileSync(join(bin, "claude"), `#!${process.execPath}
-const prompt = process.argv[process.argv.indexOf("--system-prompt") + 1];
-const answer = output => { console.log(JSON.stringify({ is_error: false, structured_output: output })); process.exit(); };
-let input = ""; process.stdin.on("data", part => input += part).on("end", () => {
-  if (/own unit tests/.test(prompt)) return answer({ possible: true, reason: "", image: "python:3.13-slim", install: "true", test: "python -m compileall -q src" });
-  if (/last check/.test(prompt)) return answer({ ok: true, problems: [], title: "Fix it", text: "Fixes the issue. AI (Claude Code) was used." });
-  if (process.argv.includes("--restricted")) {
-    const { readFileSync, writeFileSync } = require("node:fs");
-    const code = readFileSync("src/click/globals.py", "utf8");
-    // The first try breaks the file, to see that the real tests catch it.
-    writeFileSync("src/click/globals.py", process.argv.includes("--resume") ? code.replace("def broken(:\\n", "") + "\\nFIXED = True\\n" : code + "def broken(:\\n");
-    return answer({ solved: true, cause: "A missing value", summary: "Adds the missing value." });
-  }
-  const issues = JSON.parse(input).map((item, index) => ({ id: item.id, ease: 10 - index % 10, ready: true, ai_rule: "none", reason: "A small, clear change." }));
-  console.log(JSON.stringify(${signedIn} ? { is_error: false, structured_output: { issues } } : { is_error: true, result: "Not logged in" }));
-});`);
-  chmodSync(join(bin, "claude"), 0o755);
-};
-claude(false);
+const SECOND = "seven quiet lamps here";
 
-const docker = spawnSync("docker", ["info"]).status === 0;
-if (!docker) console.log("Docker is not running, so writing a fix is not tested");
-const shots = process.env.SHOTS;
-const app = await _electron.launch({
-  executablePath: electron,
-  args: [".", `--user-data-dir=${join(home, "data")}`, ...(process.getuid?.() === 0 ? ["--no-sandbox"] : [])],
-  env: { ...process.env, HOME: home, SHELL: "/bin/sh" },
-});
-const page = await app.firstWindow();
-const problems = [];
-page.on("console", entry => { if (["error", "warning"].includes(entry.type())) problems.push(entry.text()); });
-page.on("pageerror", error => problems.push(error.message));
-const shot = async name => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
-
-try {
-  await page.getByRole("button", { name: "Start" }).waitFor();
-  await page.waitForFunction(() => document.querySelector(".xterm-rows")?.textContent.trim());
-  await shot("1-empty");
-
+await check(async () => {
   assert.deepEqual(await page.evaluate(() => [typeof require, typeof process]), ["undefined", "undefined"]);
+  assert.match(await page.evaluate(() => window.contributions.addRepo("a/b").catch(error => error.message)), /locked/);
+  await field("Your name").fill("Test Person");
+  await field("Password").fill("short");
+  await field("Password again").fill("short");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.locator("#register .error", { hasText: "12" }).waitFor();
+  await shot("01-create-account");
+  await field("Password").fill(PASSWORD);
+  await field("Password again").fill("something else entirely");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByText("The two passwords are not the same").waitFor();
+  await field("Password again").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByRole("heading", { name: "Save your recovery code" }).waitFor();
+  const code = await page.locator("#the-code").textContent();
+  assert.match(code, /^([A-Z0-9]{4}[- ]){5}[A-Z0-9]{4}$/);
+  assert.ok(await page.getByRole("button", { name: "Open the app" }).isDisabled());
+  await shot("02-recovery-code");
+  await page.getByLabel("I have saved it somewhere safe").check();
+  await page.getByRole("button", { name: "Open the app" }).click();
+  await page.getByRole("heading", { name: "Add your first project" }).waitFor();
+  assert.equal(await page.locator("#the-code").textContent(), "", "the code does not stay in the page");
+  await shot("03-first-run");
 
-  await page.getByLabel("Add repo").fill("not a repo");
+  await field("GitHub project").fill("not a repo");
   await page.keyboard.press("Enter");
   await page.getByText("Use a GitHub link or owner/name").waitFor();
-  await page.getByLabel("Add repo").fill("https://github.com/pallets/click");
+  await field("GitHub project").fill("https://github.com/pallets/click");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "pallets/click", exact: true }).waitFor();
-
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Check for new issues" }).click();
   await page.getByText("Claude Code is not signed in").waitFor({ timeout: 90_000 });
-  assert.ok(await page.locator(".row").count() > 0, "issues stay visible when Claude is signed out");
+  await nav("Issues");
+  assert.ok(await page.locator("#issue-list li").count() > 0, "issues stay visible when Claude is signed out");
 
   claude(true);
-  await page.getByRole("button", { name: "Start" }).click();
+  await nav("Home");
+  await page.getByRole("button", { name: "Check for new issues" }).click();
   await page.getByText(/issues are ready to fix/).waitFor({ timeout: 90_000 });
-  await page.locator(".row").first().click();
-  await page.getByText("Easy, ready to fix").waitFor();
-  await shot("2-issues");
+  await shot("04-home");
 
-  await page.locator("aside").getByRole("button", { name: "Open project" }).click();
-  await page.getByLabel("File name").waitFor({ timeout: 120_000 });
-  await page.getByLabel("File name").fill("src click core.py");
-  await shot("3-open-file");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+l");
+  await page.getByRole("heading", { name: "Welcome back, Test Person" }).waitFor();
+  assert.ok(!await page.locator("#app").isVisible());
+  assert.match(await page.evaluate(() => window.contributions.state().catch(error => error.message)), /locked/);
+  await unlock("not the password");
+  await page.locator("#sign-in .error").filter({ hasText: /./ }).waitFor();
+  await shot("05-sign-in");
+  await page.getByRole("button", { name: "Forgot your password?" }).click();
+  await shot("06-forgot-password");
+  await field("Recovery code").fill(code.toLowerCase());
+  await field("New password").fill(SECOND);
+  await field("New password again").fill(SECOND);
+  await page.getByRole("button", { name: "Set new password" }).click();
+  await page.getByRole("heading", { name: "Nothing needs you right now" }).waitFor();
+  const onDisk = readFileSync(join(home, "data/contributions.dat"));
+  assert.ok(!onDisk.includes("pallets") && !readFileSync(join(home, "data/account.json"), "utf8").includes(SECOND), "nothing readable is stored");
+
+  await nav("Issues");
+  await shot("07-issues");
+  await page.locator("#issue-list").getByRole("button", { name: "Open" }).first().click();
+  await page.getByRole("heading", { name: "Ask first" }).waitFor();
+  await page.getByRole("button", { name: "Copy comment" }).click();
+  await page.getByRole("button", { name: "Copied" }).waitFor();
+  await shot("08-issue");
+  await page.getByRole("button", { name: "Set aside" }).click();
+  await page.getByText("You set this issue aside.").waitFor();
+  await page.getByRole("button", { name: "Bring back" }).click();
+  await page.getByRole("heading", { name: "Ask first" }).waitFor();
+
+  await page.locator("#issue").getByRole("button", { name: "Open project" }).click();
+  await page.getByRole("button", { name: "src", exact: true }).click({ timeout: 120_000 });
+  await page.getByRole("button", { name: "click", exact: true }).click();
+  await page.locator("#tree").getByRole("button", { name: "core.py", exact: true }).click();
   await page.getByRole("tab", { name: "core.py" }).waitFor();
-  await page.locator("#code .view-line").first().click();
+  await page.locator("#code-view .view-line").first().click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.type("# edited\n");
   const saved = join(home, "Contributions/pallets/click/src/click/core.py");
@@ -86,27 +90,50 @@ try {
 
   await page.locator("#terminal .screen:not([hidden]) .xterm-screen").click();
   await page.keyboard.type("git status --short && pwd && touch from-terminal\n");
-  await page.waitForFunction(() => document.querySelector(".screen:not([hidden]) .xterm-rows").textContent.includes("M src/click/core.py"));
+  await terminalShows("M src/click/core.py");
   await page.waitForTimeout(500);
   assert.ok(existsSync(join(home, "Contributions/pallets/click/from-terminal")));
+  await shot("09-workspace");
   await page.getByRole("button", { name: "Show changes" }).click();
   await page.locator("#diff .view-line").first().waitFor();
   await page.waitForTimeout(800);
-  await shot("4-changes");
+  await shot("10-changes");
+  await page.getByRole("button", { name: "Show changes" }).click();
+
+  await page.locator("#code-view .view-line").first().click();
+  await page.keyboard.press("Control+Shift+F");
+  await page.getByLabel("Search the project").fill("def push_context");
+  await page.getByText(/^1 match in 1 file$/).waitFor();
+  await shot("11-search");
+  await page.locator("#results button").click();
+  await page.getByRole("tab", { name: "globals.py" }).waitFor();
+  await page.locator("#code-view .view-line", { hasText: "def push_context" }).waitFor();
+  await page.keyboard.press("Control+Shift+F");
+  await page.getByLabel("Search the project").fill("zz no such words zz");
+  await page.getByText("Nothing was found.").waitFor();
 
   const bom = join(home, "Contributions/pallets/click/bom.txt");
   writeFileSync(bom, "\ufeffone\r\ntwo\r\n");
-  await page.getByRole("button", { name: "Open file" }).click();
+  await page.keyboard.press("Control+p");
   await page.getByLabel("File name").fill("bom.txt");
+  await shot("12-open-file");
   await page.keyboard.press("Enter");
   await page.getByRole("tab", { name: "bom.txt" }).waitFor();
-  await page.getByRole("button", { name: "Show changes" }).click();
-  await page.locator("#code .view-line").first().click();
+  await page.locator("#code-view .view-line").first().click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.type("zero ");
   await page.waitForTimeout(1200);
   assert.equal(readFileSync(bom, "utf8"), "\ufeffzero one\r\ntwo\r\n");
 
+  // Locking saves first, and everything is still open afterwards.
+  await page.keyboard.type("last ");
+  await page.keyboard.press("Control+l");
+  await page.getByRole("heading", { name: /Welcome back/ }).waitFor();
+  assert.equal(readFileSync(bom, "utf8"), "\ufeffzero last one\r\ntwo\r\n");
+  await unlock(SECOND);
+  await page.getByRole("tab", { name: "bom.txt" }).waitFor();
+
+  await page.locator("#code-view .view-line").first().click();
   writeFileSync(bom, "changed elsewhere\n");
   await page.keyboard.type("lost? ");
   await page.getByText(/bom.txt was not saved/).waitFor();
@@ -121,72 +148,62 @@ try {
 
   await page.locator("#terminal .screen:not([hidden]) .xterm-screen").click();
   await page.keyboard.type("exit\n");
-  await page.waitForFunction(() => document.querySelector(".screen:not([hidden]) .xterm-rows").textContent.includes("The terminal ended"));
+  await terminalShows("The terminal ended");
   await page.keyboard.press("Enter");
   await page.keyboard.type("echo back-$((40+2))\n");
-  await page.waitForFunction(() => document.querySelector(".screen:not([hidden]) .xterm-rows").textContent.includes("back-42"));
+  await terminalShows("back-42");
 
-  const focused = () => page.evaluate(() => document.activeElement.closest("header, nav, #editor, #terminal, aside")?.id || document.activeElement.closest("header, nav, aside")?.tagName);
+  const focused = () => page.evaluate(() => {
+    const area = document.activeElement.closest("nav, #workspace > header, #side, #bar, #editor, #terminal");
+    return area?.id || area?.tagName;
+  });
   assert.equal(await focused(), "terminal");
-  await page.keyboard.press("F6");
-  assert.equal(await focused(), "issue");
-  await page.keyboard.press("F6");
-  await page.keyboard.press("F6");
-  assert.equal(await focused(), "NAV");
+  const visited = [];
+  for (let press = 0; press < 6; press++) {
+    await page.keyboard.press("F6");
+    visited.push(await focused());
+  }
+  assert.deepEqual(visited, ["NAV", "HEADER", "side", "bar", "editor", "terminal"]);
 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForTimeout(400);
-  await shot("5-dark");
+  await shot("13-workspace-dark");
+  // The computer going to sleep locks the app too.
+  await app.evaluate(({ powerMonitor }) => { powerMonitor.emit("suspend"); });
+  await page.getByRole("heading", { name: /Welcome back/ }).waitFor();
+  await unlock(SECOND);
+  await nav("Settings");
+  await page.locator("#tools").getByText("Ready").first().waitFor();
+  await shot("14-settings-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await shot("15-settings");
+  await page.getByLabel("Lock after").selectOption("60");
+  await page.getByRole("switch").uncheck();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await field("Current password").fill("wrong one entirely");
+  await field("New password").fill(PASSWORD);
+  await field("New password again").fill(PASSWORD);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await page.locator("#password-dialog .error").filter({ hasText: /./ }).waitFor();
+  await field("Current password").fill(SECOND);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await page.getByText("Your password was changed").waitFor();
+  await page.getByRole("button", { name: "Make new code" }).click();
+  await field("Password").fill(PASSWORD);
+  await page.locator("#code-dialog").getByRole("button", { name: "Make new code" }).click();
+  await page.locator("#fresh-code").filter({ hasText: /-/ }).waitFor();
+  await page.locator("#code-dialog").getByRole("button", { name: "Close" }).click();
 
-  await page.locator("aside").getByRole("button", { name: "Skip" }).click();
-  await page.getByText("You skipped this issue.").waitFor();
-  await page.getByRole("button", { name: "Bring back" }).click();
-  await page.getByText("Easy, ready to fix").waitFor();
-
-  if (docker) {
-    await page.locator("aside").getByRole("button", { name: "They agreed, fix it" }).click();
-    await page.getByText(/Fix ready to read|No fix this time/).waitFor({ timeout: 200_000 });
-    await page.getByText("Fix ready to read").waitFor({ timeout: 2000 });
-    await page.getByRole("button", { name: "src/click/globals.py" }).click();
-    await page.getByRole("tab", { name: "globals.py (fix)" }).waitFor();
-    await page.locator("#diff .view-line", { hasText: "FIXED" }).first().waitFor();
-    await page.emulateMedia({ colorScheme: "light" });
-    await page.waitForTimeout(800);
-    await shot("6-fix");
-    await page.locator("#diff .view-line", { hasText: "FIXED" }).first().click();
-    await page.keyboard.type("typed");
-    assert.equal(await page.locator("#diff .view-line", { hasText: "typed" }).count(), 0, "a fix is read-only here");
-    assert.ok(!readFileSync(join(home, "Contributions/pallets/click/src/click/globals.py"), "utf8").includes("FIXED"), "the person's own copy is untouched");
-    await page.locator(".row").nth(1).click();
-    await page.locator("aside").getByRole("button", { name: "They agreed, fix it" }).click();
-    await page.getByText("Finish the other fix for this project first").waitFor();
-    await page.getByRole("button", { name: "Copy a comment to ask first" }).click();
-    await page.getByText("Copied. Paste it on GitHub").waitFor();
-
-    // Quit in the middle of the next one, just after an edit.
-    await page.locator(".row").first().click();
-    await page.locator("aside").getByRole("button", { name: "Skip" }).click();
-    await page.locator(".row").nth(1).click();
-    await page.locator("aside").getByRole("button", { name: "They agreed, fix it" }).click();
-    await page.getByText(/Installing what the tests need|Running the tests before/).waitFor({ timeout: 120_000 });
-  }
-
-  await page.evaluate(() => { location.href = "https://example.com"; });
-  await page.waitForTimeout(300);
-  assert.match(page.url(), /^app:/);
-
-  assert.deepEqual(problems, []);
-  if (docker) {
-    await app.evaluate(({ app: running }) => { setTimeout(() => running.quit(), 0); });
-    await new Promise(resolve => app.process().once("exit", resolve));
-    const left = spawnSync("docker", ["ps", "-a", "--filter", "name=contributions-", "--format", "{{.Names}}"], { encoding: "utf8" });
-    assert.equal(left.stdout, "", "quitting stops the container");
-  }
-  console.log("App test passed");
-} catch (error) {
-  await shot("failed").catch(() => {});
-  console.error(problems);
-  throw error;
-} finally {
-  await app.close().catch(() => {});
-}
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  await page.getByRole("button", { name: "Forgot your password?" }).click();
+  await field("Recovery code").fill(code);
+  await field("New password").fill(SECOND);
+  await field("New password again").fill(SECOND);
+  await page.getByRole("button", { name: "Set new password" }).click();
+  await page.getByText("That recovery code is not right").waitFor();
+  await page.getByRole("button", { name: "Start again" }).click();
+  await page.getByRole("button", { name: /Yes, clear everything/ }).click();
+  await page.getByRole("heading", { name: "Create your account" }).waitFor();
+  assert.ok(!existsSync(join(home, "data/contributions.dat")) && existsSync(saved), "only the app's own data is cleared");
+});
+console.log("App test passed");
