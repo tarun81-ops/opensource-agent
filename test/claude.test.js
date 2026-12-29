@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { childEnv, fix, rate } from "../src/main/claude.js";
+
+const issues = [{ id: "a/b#1", title: "t", body: "b".repeat(5000), aiQuotes: [], needsServices: false }];
+const verdict = { id: "a/b#1", ease: 9, ready: true, ai_rule: "none", reason: "small" };
+const answer = output => async () => ({ stdout: JSON.stringify({ is_error: false, structured_output: { issues: output } }) });
+
+test("keys and GitHub tokens never reach Claude Code", () => {
+  const env = childEnv({ PATH: "/bin", HOME: "/h", ANTHROPIC_API_KEY: "x", ANTHROPIC_AUTH_TOKEN: "x", GH_TOKEN: "x", GITHUB_TOKEN: "x" });
+  assert.deepEqual(env, { PATH: "/bin", HOME: "/h" });
+});
+
+test("Claude gets no tools and a shortened issue", async () => {
+  let call;
+  await rate(issues, { run: async (args, input) => { call = { args, input }; return answer([verdict])(); } });
+  assert.equal(call.args[call.args.indexOf("--tools") + 1], "");
+  assert.ok(call.input.length < 2000);
+});
+
+test("only valid ratings for the asked issues are kept", async () => {
+  const bad = [{ ...verdict, id: "evil/x#1" }, { ...verdict, ease: 99 }, { ...verdict, ai_rule: "sure" }, null];
+  assert.deepEqual(await rate(issues, { run: answer(bad) }), []);
+  assert.deepEqual(await rate(issues, { run: answer([verdict]) }), [verdict]);
+});
+
+test("being signed out and being missing are explained", async () => {
+  const signedOut = async () => ({ stdout: JSON.stringify({ is_error: true, result: "Not logged in · Please run /login" }) });
+  await assert.rejects(rate(issues, { run: signedOut }), /not signed in/);
+  const missing = async () => { throw Object.assign(new Error("spawn"), { code: "ENOENT" }); };
+  await assert.rejects(rate(issues, { run: missing }), /not installed/);
+});
+
+test("the Solver is confined to the project and keeps one conversation across retries", async () => {
+  const calls = [];
+  const run = async (args, input, options) => { calls.push({ args, input, options }); return { stdout: JSON.stringify({ structured_output: { solved: true, cause: "", summary: "" } }) }; };
+  const request = { issue: { title: "t", body: "b" }, folder: "/copy", session: "s", model: "sonnet", requests: 20, places: "", guide: "", tests: "" };
+  await fix(request, { run });
+  await fix({ ...request, problems: "FAILED" }, { run });
+  for (const { args, options } of calls) {
+    for (const flag of ["--restricted", "--safe-mode", "--strict-mcp-config"]) assert.ok(args.includes(flag));
+    assert.equal(args[args.indexOf("--tools") + 1], "Read,Grep,Glob,Edit,Write");
+    assert.ok(!args.join(" ").includes("bypassPermissions"));
+    assert.equal(options.folder, "/copy");
+  }
+  assert.ok(calls[0].args.includes("--session-id"));
+  assert.ok(calls[1].args.includes("--resume"));
+});
+
+test("running out of requests is not the same as being signed out", async () => {
+  const run = async () => ({ stdout: JSON.stringify({ is_error: true, subtype: "error_max_turns" }) });
+  const request = { issue: { title: "t", body: "b" }, folder: "/copy", session: "s", model: "sonnet", requests: 20 };
+  await assert.rejects(fix(request, { run }), error => /20 requests/.test(error.message) && !error.stop);
+});
