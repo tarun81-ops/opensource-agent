@@ -13,6 +13,7 @@
     "test:sandbox": "node test/sandbox.e2e.js",
     "test:app": "npm run build && node test/app.e2e.js",
     "test:explorer": "npm run build && node test/explorer.e2e.js",
+    "test:paste": "npm run build && node test/paste.e2e.js",
     "test:fix": "npm run build && node test/fix.e2e.js"
   },
   "dependencies": {

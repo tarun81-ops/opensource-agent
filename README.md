@@ -43,6 +43,8 @@ It works like the editors you know.
 | Ctrl + B | Show or hide the side bar |
 | Ctrl + J | Show or hide the terminal |
 
+If you paste a link to your own fork, the app adds the original project, because that is where the issues are.
+
 ## Limits
 
 - It reads GitHub only. It cannot post, push or open a pull request.
@@ -56,6 +58,7 @@ It works like the editors you know.
     npm test
     npm run test:app
     npm run test:explorer
+    npm run test:paste
     npm run test:fix
 
 The others open the real window and need the internet. The last one also needs Docker, and writes a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.
