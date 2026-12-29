@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Contributions</title>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Contributions</h1>
+  <p id="message" role="status"></p>
+  <button id="start" class="primary">Start</button>
+</header>
+<nav aria-label="Repos">
+  <h2>Repos</h2>
+  <div id="repos"></div>
+  <form id="add">
+    <input id="repo" aria-label="Add repo" placeholder="Add repo: owner/name or link" autocomplete="off" spellcheck="false">
+    <p id="add-error" class="error" role="alert"></p>
+  </form>
+</nav>
+<main>
+  <div id="bar">
+    <div id="tabs" role="tablist" aria-label="Open files"></div>
+    <button id="changes" aria-pressed="false" hidden>Show changes</button>
+    <button id="find" hidden>Open file</button>
+  </div>
+  <div id="editor">
+    <p id="hint"></p>
+    <div id="code" hidden></div>
+    <div id="diff" hidden></div>
+  </div>
+  <section id="terminal" aria-label="Terminal">
+    <h2>Terminal <span id="where"></span></h2>
+    <div id="screens"></div>
+  </section>
+</main>
+<aside id="issue" aria-label="Issue"></aside>
+<dialog id="finder" aria-label="Open file">
+  <input id="query" aria-label="File name" placeholder="File name" autocomplete="off" spellcheck="false">
+  <ul id="matches"></ul>
+</dialog>
+</body>
+</html>
