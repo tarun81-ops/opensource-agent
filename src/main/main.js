@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
 import { promisify } from "node:util";
-import { app, BrowserWindow, ipcMain, net, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, powerMonitor, protocol, session, shell } from "electron";
+import { Account } from "./account.js";
 import * as claude from "./claude.js";
 import { Copies } from "./copies.js";
 import { collect, easiestFirst } from "./finder.js";
@@ -11,21 +12,23 @@ import { GitHub, isRepo, parseRepo } from "./github.js";
 import { findProgram } from "./programs.js";
 import { checkRepos } from "./run.js";
 import { Sandbox } from "./sandbox.js";
-import { solve } from "./solver.js";
-import { Store } from "./store.js";
+import { recheck, solve } from "./solver.js";
+import { stopped, Store } from "./store.js";
 import { Terminals } from "./terminals.js";
 import { Workspace } from "./workspace.js";
 
 const PAGE = "app://contributions/index.html";
 const UI = join(app.getAppPath(), "dist");
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".ttf": "font/ttf" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".ttf": "font/ttf", ".woff2": "font/woff2" };
 const POLICY = [
   "default-src 'none'", "script-src 'self'", "worker-src 'self'", "style-src 'self' 'unsafe-inline'",
   "font-src 'self'", "img-src 'self' data:", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join("; ");
 
 const run = promisify(execFile);
-let window, store, workspace, copies, terminals, pause, solving, job, leaving;
+let window, account, store, workspace, copies, terminals, pause, checking, solving, job, leaving, step, lockTimer;
+let locked = true;
+let lastUsed = 0;
 let message = "";
 let failed = false;
 
@@ -63,10 +66,10 @@ const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "rea
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "" })),
   issues: easiestFirst(store.issues).map(issue => Object.fromEntries(VISIBLE.map(key => [key, issue[key]]))),
-  running: Boolean(pause || solving), message, failed,
+  running: Boolean(pause || solving), step, message, failed, settings: store.settings, name: account.name,
 });
 const send = (channel, ...values) => window?.isDestroyed() === false && window.webContents.send(channel, ...values);
-const refresh = () => send("state", snapshot());
+const refresh = () => locked || send("state", snapshot());
 
 function say(text, isError = false) {
   message = text;
@@ -110,15 +113,20 @@ async function work() {
       const name = `${issue.repo} #${issue.number}`;
       const { id } = issue;
       store.updateIssue(id, { status: "solving" });
-      const result = await solve({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: text => say(`${name}: ${text}`) });
+      const log = (text, stage) => {
+        step = { id, stage, text };
+        say(`${name}: ${text}`);
+      };
+      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log });
       store.updateIssue(id, result);
+      step = undefined;
       say(result.status === "fixed" ? `${name}: a fix is ready to read` : `${name}: no fix this time`);
     }
     solving = undefined;
     refresh();
   } catch (error) {
-    solving = undefined;
-    for (const item of store.issues) if (item.status === "solving" || item.status === "waiting") store.updateIssue(item.id, { status: "queued" });
+    solving = step = undefined;
+    for (const item of store.issues) if (item.status === "solving" || item.status === "waiting") store.updateIssue(item.id, { keep: undefined, ...stopped(item) });
     if (signal.aborted) say("Paused");
     else say(error.message, true);
   }
@@ -132,6 +140,63 @@ const findIssue = id => {
 const known = repo => {
   if (!store.repos.includes(repo)) throw new Error("Add that repo first");
   return repo;
+};
+
+function unlock(key) {
+  store ??= new Store(app.getPath("userData"), key);
+  locked = false;
+  lastUsed = Date.now();
+  refresh();
+}
+
+function lock() {
+  clearTimeout(lockTimer);
+  lockTimer = undefined;
+  if (locked) return;
+  locked = true;
+  send("locked");
+}
+
+/** The window saves open edits and then locks. If it does not answer, the app locks anyway. */
+function askToLock() {
+  if (locked || lockTimer) return;
+  send("locking");
+  lockTimer = setTimeout(lock, 3000);
+}
+
+async function toolStatus() {
+  const has = name => { try { return Boolean(findProgram(name)); } catch { return false; } };
+  const works = (name, ...values) => run(findProgram(name), values, { timeout: 10_000, windowsHide: true }).then(() => true, () => false);
+  return { git: has("git") && await works("git", "--version"), claude: has("claude") && await works("claude", "--version"), docker: has("docker") && await works("docker", "info") };
+}
+
+/** Everything that works without signing in. All other actions are refused while the app is locked. */
+const entrance = {
+  account: () => ({ name: account.name, locked }),
+  async register(name, password) {
+    const { key, code } = await account.register(name, password);
+    unlock(key);
+    return code;
+  },
+  async signIn(password) {
+    unlock(await account.signIn(password));
+  },
+  async recover(code, password) {
+    unlock(await account.recover(code, password));
+  },
+  async startAgain() {
+    if (!locked) throw new Error("Lock the app first");
+    pause?.abort();
+    solving?.abort();
+    terminals.closeAll();
+    await Promise.allSettled([checking, job]);
+    store = undefined;
+    const folder = app.getPath("userData");
+    await rm(join(folder, "contributions.dat"), { force: true });
+    await rm(join(folder, "copies"), { recursive: true, force: true });
+    account.forget();
+    window.reload();
+  },
 };
 
 const actions = {
@@ -148,7 +213,9 @@ const actions = {
     store.removeRepo(repo);
     refresh();
   },
-  start: () => void start(),
+  start() {
+    checking ??= start().finally(() => { checking = undefined; });
+  },
   pause() {
     pause?.abort();
     solving?.abort();
@@ -163,10 +230,29 @@ const actions = {
     refresh();
     job ??= work().finally(() => { job = undefined; });
   },
-  readFix(id, path) {
+  fixParts(id) {
     const { repo, fix } = findIssue(id);
-    if (!fix?.commit || !fix.files.includes(path)) throw new Error("That file is not part of the fix");
-    return copies.version(repo, fix, path);
+    if (!fix?.commit) throw new Error("There is no fix for this issue");
+    return copies.parts(repo, fix);
+  },
+  async keepParts(id, keep) {
+    const { repo, fix, status } = findIssue(id);
+    if (status !== "fixed" || !fix?.commit) throw new Error("There is no fix for this issue");
+    const all = await copies.parts(repo, fix);
+    const chosen = all.filter(part => Array.isArray(keep) && keep.includes(part.id)).map(part => part.id);
+    if (findIssue(id).status !== "fixed") throw new Error("This fix is already being checked");
+    if (!chosen.length) throw new Error("Nothing would be left. Discard the fix instead");
+    if (chosen.length === all.length) store.updateIssue(id, { fix: { ...fix, approved: true, note: undefined } });
+    else {
+      store.updateIssue(id, { status: "waiting", keep: chosen });
+      job ??= work().finally(() => { job = undefined; });
+    }
+    refresh();
+  },
+  discardFix(id) {
+    if (findIssue(id).status !== "fixed") throw new Error("There is no fix for this issue");
+    store.updateIssue(id, { status: "queued", fix: undefined });
+    refresh();
   },
   setSkipped(id, skipped) {
     const issue = findIssue(id);
@@ -184,19 +270,29 @@ const actions = {
     return workspace.files(repo);
   },
   files: repo => workspace.files(known(repo)),
+  search: (repo, words, exactCase) => workspace.search(known(repo), words, exactCase === true),
   readFile: (repo, path) => workspace.read(known(repo), String(path)),
   saveFile: (repo, path, text, previous) => workspace.save(known(repo), String(path), text, previous),
   openTerminal: (repo, columns, rows) => terminals.open(repo ? known(repo) : "", repo ? workspace.folder(repo) : homedir(), columns, rows),
   typeInTerminal: (key, text) => terminals.type(key, text),
   resizeTerminal: (key, columns, rows) => terminals.resize(key, columns, rows),
+  lock,
+  setSetting(name, value) {
+    store.set(name, value);
+    refresh();
+  },
+  changePassword: (current, next) => account.changePassword(current, next),
+  newCode: password => account.newCode(password),
+  toolStatus,
 };
 
 const working = new Set();
 ipcMain.handle("action", async (event, name, ...values) => {
-  if (event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE || !Object.hasOwn(actions, name)) {
-    return { error: "Not allowed" };
-  }
-  const work = Promise.resolve().then(() => actions[name](...values));
+  if (event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE) return { error: "Not allowed" };
+  const open = Object.hasOwn(entrance, name);
+  if (!open && !Object.hasOwn(actions, name)) return { error: "Not allowed" };
+  if (!open && locked) return { error: "The app is locked" };
+  const work = Promise.resolve().then(() => (open ? entrance : actions)[name](...values));
   working.add(work);
   try {
     return { value: await work };
@@ -210,8 +306,9 @@ ipcMain.handle("action", async (event, name, ...values) => {
 function openWindow() {
   window = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 560, title: "Contributions", autoHideMenuBar: true,
-    webPreferences: { preload: join(app.getAppPath(), "src/main/preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: { preload: join(app.getAppPath(), "src/main/preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: false },
   });
+  window.webContents.on("input-event", () => { lastUsed = Date.now(); });
   window.loadURL(PAGE);
 }
 
@@ -252,9 +349,19 @@ async function ready() {
   session.defaultSession.setPermissionRequestHandler((_, permission, done) => done(permission === "clipboard-sanitized-write"));
   session.defaultSession.setPermissionCheckHandler((_, permission) => permission === "clipboard-sanitized-write");
   await useTerminalPath();
-  store = new Store(app.getPath("userData"));
+  try {
+    account = new Account(app.getPath("userData"));
+  } catch (error) {
+    dialog.showErrorBox("Contributions cannot open", `${error.message}\n\nRestore this file from a backup. To start again, move it away.`);
+    leaving = "ready";
+    return app.quit();
+  }
   workspace = new Workspace(join(homedir(), "Contributions"));
   copies = new Copies(join(app.getPath("userData"), "copies"));
   terminals = new Terminals((key, text) => send("terminal", key, text), key => send("terminalClosed", key));
+  // The default menu can reload the page and open developer tools. A Mac needs its menu for copy and paste.
+  Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]) : null);
+  for (const event of ["suspend", "lock-screen"]) powerMonitor.on(event, () => { if (store?.settings.lockOnSleep) askToLock(); });
+  setInterval(() => { if (!locked && Date.now() - lastUsed > store.settings.lockAfter * 60_000) askToLock(); }, 10_000);
   openWindow();
 }
