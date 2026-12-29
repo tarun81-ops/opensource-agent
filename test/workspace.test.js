@@ -97,3 +97,44 @@ test("search cuts long lists and long lines, and refuses odd input", async () =>
   await assert.rejects(workspace.search("a/b", "a\nb"), /one line/);
   await assert.rejects(workspace.search("a/b", 5), /one line/);
 });
+
+test("files and folders can be made, renamed and listed", async () => {
+  const { workspace } = project();
+  const folder = await workspace.open("a/b");
+  await workspace.create("a/b", "src/new/b.py", false);
+  await workspace.create("a/b", "src/empty/deep", true);
+  assert.equal(readFileSync(join(folder, "src/new/b.py"), "utf8"), "");
+  await workspace.rename("a/b", "src/a.py", "src/c.py");
+  const files = await workspace.files("a/b");
+  assert.ok(files.all.includes("src/c.py") && !files.all.includes("src/a.py"), "a file that is gone is not listed");
+  assert.deepEqual(files.added.toSorted(), ["src/c.py", "src/new/b.py"]);
+  assert.deepEqual(files.empty, ["src/empty/deep/"]);
+  await workspace.rename("a/b", "src/new", "src/old");
+  assert.ok(existsSync(join(folder, "src/old/b.py")));
+});
+
+test("making or renaming never replaces a file", async () => {
+  const { workspace } = project();
+  const folder = await workspace.open("a/b");
+  await workspace.create("a/b", "b.py", false);
+  await assert.rejects(workspace.create("a/b", "src/a.py", false), /already/);
+  await assert.rejects(workspace.create("a/b", "src", true), /already/);
+  await assert.rejects(workspace.rename("a/b", "b.py", "src/a.py"), /already/);
+  assert.equal(readFileSync(join(folder, "src/a.py"), "utf8"), "print(1)\n");
+});
+
+test("making, renaming and deleting stay inside the project", async () => {
+  const { root, workspace } = project();
+  const folder = await workspace.open("a/b");
+  for (const path of ["../x", "/tmp/x", "folder/x", ".git/x", ".GIT/hooks/x", "src/../../x", "git~1/x", "", ".", "src/", "a:b", "con.txt", "end.", "a\\..\\..\\x", "a\nb", 7]) {
+    await assert.rejects(workspace.create("a/b", path, false), Error, String(path));
+    await assert.rejects(workspace.rename("a/b", "src/a.py", path), Error, String(path));
+  }
+  for (const path of ["../source", ".git", "folder/secret.txt", "", ".", "src/../.git", "missing"]) {
+    await assert.rejects(workspace.entry("a/b", path), Error, path);
+    await assert.rejects(workspace.rename("a/b", path, "ok"), Error, path);
+  }
+  await assert.rejects(workspace.rename("a/b", "src", "src/inner"), /inside itself/);
+  assert.equal(await workspace.entry("a/b", "link.txt"), join(folder, "link.txt"), "a link is itself, not what it points to");
+  assert.ok(existsSync(join(root, "secret.txt")) && existsSync(join(folder, "src/a.py")));
+});

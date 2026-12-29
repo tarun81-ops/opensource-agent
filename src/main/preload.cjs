@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const ACTIONS = [
   "state", "addRepo", "removeRepo", "start", "pause", "setSkipped", "viewIssue", "fixIssue", "openProject", "files",
-  "readFile", "saveFile", "openTerminal", "typeInTerminal", "resizeTerminal", "search", "fixParts", "keepParts", "discardFix",
+  "readFile", "saveFile", "createEntry", "renameEntry", "trashEntry", "showEntry", "openTerminal", "typeInTerminal", "resizeTerminal", "search", "fixParts", "keepParts", "discardFix",
   "account", "register", "signIn", "recover", "startAgain", "lock", "setSetting", "changePassword", "newCode", "toolStatus",
 ];
 const EVENTS = ["state", "terminal", "terminalClosed", "locking", "locked"];

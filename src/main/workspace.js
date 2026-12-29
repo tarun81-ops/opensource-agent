@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { isRepo } from "./github.js";
 import { findProgram } from "./programs.js";
@@ -9,6 +9,14 @@ import { findProgram } from "./programs.js";
 const run = promisify(execFile);
 const MAX_FILE = 2_000_000;
 const MAX_MATCHES = 500;
+const MAX_FOLDERS = 1000;
+const isGit = name => /^(\.git|git~\d+)$/i.test(name);
+// These cannot be used on Windows, and a project is shared with people who use it.
+const badName = name => !name || name.length > 200 || /[<>:"|?*\\\u0000-\u001f]|[. ]$/.test(name) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name);
+const inside = (parent, path) => {
+  const way = relative(parent, path);
+  return !isAbsolute(way) && way.split(sep)[0] !== "..";
+};
 
 // No hooks: the person's own global hooks are not meant for these copies.
 export async function git(cwd, ...args) {
@@ -58,12 +66,32 @@ export class Workspace {
   async files(repo) {
     const folder = this.folder(repo);
     const names = text => text.split("\0").filter(Boolean);
-    const [all, edited, added] = await Promise.all([
+    const others = ["ls-files", "-z", "--others", "--exclude-standard"];
+    const [all, edited, added, deleted, untracked] = (await Promise.all([
       git(folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard"),
       git(folder, "diff", "-z", "--name-only", "HEAD"),
-      git(folder, "ls-files", "-z", "--others", "--exclude-standard"),
-    ]);
-    return { all: names(all).slice(0, 50_000), changed: [...names(edited), ...names(added)] };
+      git(folder, ...others),
+      git(folder, "ls-files", "-z", "--deleted"),
+      git(folder, ...others, "--directory"),
+    ])).map(names);
+    const gone = new Set(deleted);
+    const there = list => gone.size ? list.filter(path => !gone.has(path)) : list;
+    return {
+      all: there(all).slice(0, 50_000), changed: [...there(edited), ...added.filter(path => !edited.includes(path))], added,
+      empty: await this.#empty(folder, untracked.filter(path => path.endsWith("/"))),
+    };
+  }
+
+  /** Git does not know empty folders, but a folder that was just made should be seen. */
+  async #empty(folder, waiting) {
+    const empty = [];
+    for (let seen = 0; waiting.length && seen < MAX_FOLDERS; seen++) {
+      const path = waiting.pop();
+      const items = await readdir(join(folder, path), { withFileTypes: true }).catch(() => null);
+      if (items?.length === 0) empty.push(path);
+      for (const item of items ?? []) if (item.isDirectory() && !isGit(item.name) && item.name !== "node_modules") waiting.push(`${path}${item.name}/`);
+    }
+    return empty.sort();
   }
 
   /** Git does the searching, so ignored files stay out and no AI is needed. */
@@ -90,9 +118,9 @@ export class Workspace {
   async #locate(repo, path) {
     const folder = await realpath(this.folder(repo));
     const file = await realpath(join(folder, path));
-    const inside = relative(folder, file);
-    const parts = inside.split(sep);
-    if (!inside || isAbsolute(path) || isAbsolute(inside) || parts[0] === ".." || parts.some(part => part.toLowerCase() === ".git")) {
+    const way = relative(folder, file);
+    const parts = way.split(sep);
+    if (!way || isAbsolute(path) || isAbsolute(way) || parts[0] === ".." || parts.some(isGit)) {
       throw new Error("That file is outside the project");
     }
     const info = await stat(file);
@@ -120,5 +148,55 @@ export class Workspace {
     const { file } = await this.#locate(repo, path);
     if (await readFile(file, "utf8") !== previous) throw new Error("This file changed outside the editor");
     await writeFile(file, text);
+  }
+
+  /** The real place of a path, following links in the folders above it but not the last part itself. */
+  async #place(repo, path) {
+    const parts = typeof path === "string" ? path.split("/") : [];
+    if (!parts.length || isAbsolute(path) || parts.some(part => !part || part === "." || part === ".." || isGit(part))) {
+      throw new Error("That is outside the project");
+    }
+    const folder = await realpath(this.folder(repo));
+    let parent = join(folder, ...parts.slice(0, -1));
+    let above = parent;
+    while (!existsSync(above)) above = dirname(above);
+    const real = await realpath(above);
+    if (!inside(folder, real) || relative(folder, real).split(sep).some(isGit)) throw new Error("That is outside the project");
+    parent = join(real, relative(above, parent));
+    return join(parent, parts.at(-1));
+  }
+
+  async #free(repo, path) {
+    const place = await this.#place(repo, path);
+    const bad = path.split("/").find(badName);
+    if (bad) throw new Error(`"${bad}" cannot be used as a name`);
+    return place;
+  }
+
+  /** The place of something that exists, for actions on the thing itself. */
+  async entry(repo, path) {
+    const place = await this.#place(repo, path);
+    await lstat(place).catch(() => { throw new Error("That is no longer there"); });
+    return place;
+  }
+
+  async create(repo, path, asFolder) {
+    const place = await this.#free(repo, path);
+    const taken = error => { throw error.code === "EEXIST" ? new Error(`${basename(place)} already exists`) : error; };
+    await mkdir(dirname(place), { recursive: true }).catch(taken);
+    await (asFolder ? mkdir(place) : writeFile(place, "", { flag: "wx" })).catch(taken);
+  }
+
+  async rename(repo, from, to) {
+    const old = await this.entry(repo, from);
+    const place = await this.#free(repo, to);
+    if (old === place) return;
+    if (inside(old, place)) throw new Error("A folder cannot go inside itself");
+    // Windows and Mac see a.txt and A.txt as the same file, which is fine to rename.
+    const there = await lstat(place, { bigint: true }).catch(() => null);
+    const same = there && old.toLowerCase() === place.toLowerCase() && (await lstat(old, { bigint: true })).ino === there.ino;
+    if (there && !same) throw new Error(`${basename(place)} already exists`);
+    await mkdir(dirname(place), { recursive: true });
+    await rename(old, place);
   }
 }
