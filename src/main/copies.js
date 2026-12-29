@@ -98,6 +98,10 @@ export class Copies extends Workspace {
     }
   }
 
+  async tracked(repo) {
+    return list(await git(this.folder(repo), "ls-files", "-z"));
+  }
+
   places(repo, words) {
     if (!words.length) return "";
     return git(this.folder(repo), "grep", "-nIF", "--max-count=3", ...words.flatMap(word => ["-e", word])).catch(() => "");
