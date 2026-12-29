@@ -14,12 +14,19 @@ export const claude = (signedIn) => {
   writeFileSync(join(bin, "claude"), `#!${process.execPath}
 if (process.argv.includes("--version")) process.exit();
 const prompt = process.argv[process.argv.indexOf("--system-prompt") + 1];
-const answer = output => { console.log(JSON.stringify({ is_error: false, structured_output: output })); process.exit(); };
+const usage = { input_tokens: 400, cache_creation_input_tokens: 2100, cache_read_input_tokens: 9000, output_tokens: 350 };
+const answer = output => { console.log(JSON.stringify({ type: "result", is_error: false, structured_output: output, usage, total_cost_usd: 0.031 })); process.exit(); };
+let message = 0;
+const does = (...content) => { console.log(JSON.stringify({ type: "assistant", message: { id: String(message++), content, usage } })); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400); };
+const uses = (name, input) => ({ type: "tool_use", name, input });
 let input = ""; process.stdin.on("data", part => input += part).on("end", () => {
   if (/own unit tests/.test(prompt)) return answer({ possible: true, reason: "", image: "python:3.13-slim", install: "true", test: "python -m compileall -q src" });
   if (/last check/.test(prompt)) return answer({ ok: true, problems: [], title: "Fix it", text: "Fixes the issue. AI (Claude Code) was used." });
   if (process.argv.includes("--restricted")) {
     const { readFileSync, writeFileSync } = require("node:fs");
+    does(uses("Grep", { pattern: "resolve_color_default" }));
+    does({ type: "text", text: "The default is read in one place, so I start there." }, uses("Read", { file_path: process.cwd() + "/src/click/globals.py" }));
+    does(uses("Edit", { file_path: process.cwd() + "/src/click/globals.py" }));
     const code = readFileSync("src/click/globals.py", "utf8");
     // The first try breaks the file, to see that the real tests catch it.
     writeFileSync("src/click/globals.py", process.argv.includes("--resume") ? code.replace("def broken(:\\n", "") + "\\nFIXED = True\\n" : code + "def broken(:\\n");

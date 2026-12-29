@@ -4,7 +4,7 @@ import "./style.css";
 import { $, api, attempt } from "./dom.js";
 import { closeGate, openGate } from "./gate.js";
 import { moveSide, movePanel, resetLayout, toggleFocus, togglePanel, toggleSide } from "./layout.js";
-import { draw, go, setUpPages, state } from "./pages.js";
+import { draw, drawLive, go, setUpPages, state } from "./pages.js";
 import { pick } from "./picker.js";
 import { enterWorkspace, openProject, saveAll, setRepos, workspaceCommands, workspaceKey } from "./workspace.js";
 
@@ -37,6 +37,7 @@ setUpPages({ openProject: openInWorkspace });
 new MutationObserver(() => { if (!$("workspace").hidden) enterWorkspace(); }).observe($("workspace"), { attributeFilter: ["hidden"] });
 $("lock").addEventListener("click", () => attempt(lock));
 api.on("state", show);
+api.on("live", drawLive);
 api.on("locking", () => attempt(lock));
 api.on("locked", closeGate);
 

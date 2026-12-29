@@ -27,6 +27,10 @@ The first time, you choose a name and a password, and get a recovery code. Keep 
 - A fix that is being written goes on while the app is locked. For that, the key stays in memory until you close the app.
 - Project folders, and the private copies that fixes are written in, are normal folders. The password does not protect them from someone who can use your computer account. Your computer's own password and drive encryption, such as BitLocker, do that.
 
+## Watching a fix
+
+Open an issue while its fix is being written to follow it live: the four stages and their time, each file Claude reads or changes, what the installation and the tests print, and the tokens used so far. The record stays with the issue under "How it went". The API price shows what the work would cost through the API; with your own Claude login, your plan covers it.
+
 ## The workspace
 
 It works like the editors you know.

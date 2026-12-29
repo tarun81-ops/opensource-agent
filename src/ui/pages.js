@@ -1,8 +1,8 @@
 import { $, api, attempt, button, copy, make, onSubmit, redraw, row, sheet, tag, tell } from "./dom.js";
+import { keepPlace, liveView, pastView, STAGES, updateLive } from "./live.js";
 import { drawReview } from "./review.js";
 
 const ASK = "Hi, I would like to work on this issue. I plan to use an AI tool (Claude Code) to help write the change, and I will review and test it myself. Is it OK if I take it?";
-const STEPS = ["Get ready", "Write the fix", "Run the tests", "Final check"];
 const SHOWN = 30;
 const REASONS = {
   unrated: "This has not been rated yet. Check for new issues to rate it.",
@@ -64,10 +64,10 @@ function addForm(id) {
   return form;
 }
 
-function progress({ stage, text }) {
-  const list = make("ol", { className: "steps", attributes: { "aria-label": text } }, ...STEPS.map((name, index) =>
-    make("li", { className: index < stage ? "done" : index === stage ? "now" : "" }, index === stage ? `${name} (now)` : name)));
-  return list;
+function progress({ stage, entries }) {
+  const text = entries.findLast(entry => entry.kind === "step")?.text ?? "Starting";
+  return make("div", { className: "progress" }, make("p", { className: "quiet" }, text), make("ol", { className: "steps", attributes: { "aria-label": "Stages" } }, ...STAGES.map((name, index) =>
+    make("li", { className: index < stage ? "done" : index === stage ? "now" : "" }, name))));
 }
 
 function drawHome() {
@@ -88,7 +88,7 @@ function drawHome() {
       ...stuck.map(issue => row({ title: issue.title, detail: `${place(issue)}. No fix this time.`, key: issue.id }, button("See why", () => openIssue(issue)))),
     ]),
     ...part("Working now", working.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id },
-      button("Open", () => openIssue(issue)), state.step?.id === issue.id ? progress(state.step) : null))),
+      button(state.live?.id === issue.id ? "Watch" : "Open", () => openIssue(issue)), state.live?.id === issue.id ? progress(state.live) : null))),
     ...part("Approved", kept.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, button("Open", () => openIssue(issue))))),
     ...part("Easiest next", next.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, label(issue), button("Open", () => openIssue(issue))))));
 }
@@ -122,11 +122,12 @@ function drawIssue() {
     make("h2", {}, "When a maintainer agrees"),
     make("div", { className: "actions" }, button(status === "stuck" ? "Try again" : "Write the fix", () => attempt(() => api.fixIssue(id)), "primary")),
     make("p", { className: "quiet" }, "Also fine if the project says there is no need to ask."));
-  if (state.step?.id === id) parts.push(make("div", { className: "sheet pad" }, progress(state.step)));
-  redraw($("issue"),
+  const live = state.live?.id === id && status === "solving";
+  if (fix?.trail) parts.unshift(keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)));
+  keepPlace(() => redraw($("issue"),
     button("Back to issues", () => go("issues"), "link"),
     make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, issue.title), make("p", { className: "lead" }, place(issue))), label(issue)),
-    make("p", { className: "say" }, status === "solving" ? state.step?.text ?? "Starting" : fix?.problem ?? (status === "queued" ? issue.reason : REASONS[status]) ?? ""),
+    live ? liveView(state.live) : make("p", { className: "say" }, status === "solving" ? "Starting" : fix?.problem ?? (status === "queued" ? issue.reason : REASONS[status]) ?? ""),
     fix?.output && keptOpen(`output ${id}`, "What the tests printed", make("pre", { tabIndex: 0 }, fix.output)),
     ...parts,
     make("h2", {}, "Report"),
@@ -135,7 +136,7 @@ function drawIssue() {
     make("div", { className: "actions" }, status === "queued" || status === "stuck" ? null : view,
       button("Open project", () => openProject(repo)),
       ["solving", "waiting"].includes(status) ? button("Pause", () => attempt(() => api.pause()))
-        : button(status === "skipped" ? "Bring back" : "Set aside", () => attempt(() => api.setSkipped(id, status !== "skipped")))));
+        : button(status === "skipped" ? "Bring back" : "Set aside", () => attempt(() => api.setSkipped(id, status !== "skipped"))))));
 }
 
 function drawSettings(fresh) {
@@ -163,7 +164,7 @@ function drawPage(fresh = false) {
   if (page === "review") {
     const issue = issueById(issueId);
     if (issue?.status !== "fixed") return go(issue ? "issue" : "issues");
-    drawReview(issue, fresh, { go, openProject });
+    drawReview(issue, fresh, { go, openProject, keptOpen });
   }
 }
 
@@ -171,6 +172,14 @@ export function draw(next) {
   state = next;
   tell(state.message, state.failed);
   drawPage();
+}
+
+/** Comes several times a second while a fix is written, so it changes only what shows the progress. */
+export function drawLive(live) {
+  const before = state.live;
+  state.live = live;
+  updateLive(live);
+  if (page === "home" && before?.entries.length !== live.entries.length) drawHome();
 }
 
 export function setUpPages(actions) {

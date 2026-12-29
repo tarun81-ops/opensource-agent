@@ -5,7 +5,7 @@ const ACTIONS = [
   "readFile", "saveFile", "createEntry", "renameEntry", "trashEntry", "showEntry", "openTerminal", "typeInTerminal", "resizeTerminal", "search", "fixParts", "keepParts", "discardFix",
   "account", "register", "signIn", "recover", "startAgain", "lock", "setSetting", "changePassword", "newCode", "toolStatus",
 ];
-const EVENTS = ["state", "terminal", "terminalClosed", "locking", "locked"];
+const EVENTS = ["state", "live", "terminal", "terminalClosed", "locking", "locked"];
 
 const call = name => async (...values) => {
   const { value, error } = await ipcRenderer.invoke("action", name, ...values);

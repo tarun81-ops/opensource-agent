@@ -19,6 +19,11 @@ await check(async () => {
   await openIssue(0);
   await write();
   await page.locator("#issue .steps .now").waitFor();
+  await page.locator(".feed .read", { hasText: "src/click/globals.py" }).first().waitFor({ timeout: 120_000 });
+  await shot("15-live-writing");
+  await page.locator(".live .output pre", { hasText: "SyntaxError" }).waitFor({ timeout: 60_000 });
+  await shot("15-live-testing");
+  assert.match(await page.locator(".live .numbers").textContent(), /Files changed1Tokens[\d,]{5,}API price\$0\.0\d/);
   await nav("Home");
   await page.getByRole("heading", { name: "Working now" }).waitFor();
   await shot("16-working");
@@ -31,6 +36,10 @@ await check(async () => {
   await page.locator(".part").first().waitFor();
   assert.equal(await page.locator(".part").count(), 2);
   await shot("18-review");
+  await page.getByText("How it went").click();
+  await page.locator("#review .feed .edit").first().waitFor();
+  await shot("18-how-it-went");
+  await page.getByText("How it went").click();
   await page.locator(".part").first().getByRole("button", { name: "Reject" }).click();
   await page.locator(".part").last().getByRole("button", { name: "Keep" }).click();
   await shot("19-review-parts");

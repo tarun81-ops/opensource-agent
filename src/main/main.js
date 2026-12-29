@@ -15,6 +15,7 @@ import { Sandbox } from "./sandbox.js";
 import { recheck, solve } from "./solver.js";
 import { stopped, Store } from "./store.js";
 import { Terminals } from "./terminals.js";
+import { Trail } from "./trail.js";
 import { Workspace } from "./workspace.js";
 
 const PAGE = "app://contributions/index.html";
@@ -26,7 +27,7 @@ const POLICY = [
 ].join("; ");
 
 const run = promisify(execFile);
-let window, account, store, workspace, copies, terminals, pause, checking, solving, job, leaving, step, lockTimer;
+let window, account, store, workspace, copies, terminals, pause, checking, solving, job, leaving, trail, lockTimer;
 let locked = true;
 let lastUsed = 0;
 let message = "";
@@ -66,7 +67,7 @@ const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "rea
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "" })),
   issues: easiestFirst(store.issues).map(issue => Object.fromEntries(VISIBLE.map(key => [key, issue[key]]))),
-  running: Boolean(pause || solving), step, message, failed, settings: store.settings, name: account.name,
+  running: Boolean(pause || solving), live: trail?.snapshot(), message, failed, settings: store.settings, name: account.name,
 });
 const send = (channel, ...values) => window?.isDestroyed() === false && window.webContents.send(channel, ...values);
 const refresh = () => locked || send("state", snapshot());
@@ -103,9 +104,10 @@ async function start() {
 async function work() {
   if (solving) return;
   const { signal } = solving = new AbortController();
-  const own = name => (request, options) => claude[name](request, { ...options, signal });
+  const watch = (event, folder) => trail?.claude(event, folder);
+  const own = name => (request, options) => claude[name](request, { ...options, signal, watch });
   const helper = { plan: own("plan"), fix: own("fix"), review: own("review") };
-  const sandbox = new Sandbox();
+  const sandbox = new Sandbox(undefined, text => trail?.print(text));
   let issue;
   try {
     await sandbox.clean();
@@ -113,19 +115,21 @@ async function work() {
       const name = `${issue.repo} #${issue.number}`;
       const { id } = issue;
       store.updateIssue(id, { status: "solving" });
+      trail = new Trail(id, () => locked || !trail || send("live", trail.snapshot()));
       const log = (text, stage) => {
-        step = { id, stage, text };
+        trail.step(stage, text);
         say(`${name}: ${text}`);
       };
       const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log });
-      store.updateIssue(id, result);
-      step = undefined;
+      store.updateIssue(id, { ...result, fix: { ...result.fix, trail: trail.end() } });
+      trail = undefined;
       say(result.status === "fixed" ? `${name}: a fix is ready to read` : `${name}: no fix this time`);
     }
     solving = undefined;
     refresh();
   } catch (error) {
-    solving = step = undefined;
+    trail?.end();
+    solving = trail = undefined;
     for (const item of store.issues) if (item.status === "solving" || item.status === "waiting") store.updateIssue(item.id, { keep: undefined, ...stopped(item) });
     if (signal.aborted) say("Paused");
     else say(error.message, true);

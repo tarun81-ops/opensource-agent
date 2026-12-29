@@ -1,3 +1,4 @@
+import { pastView } from "./live.js";
 import { $, api, attempt, button, copy, make, redraw } from "./dom.js";
 
 let commit = null, parts = null;
@@ -28,7 +29,7 @@ function partBox(part, redo) {
 
 const fact = (title, text) => make("li", {}, make("strong", {}, title), make("span", { className: "quiet" }, text));
 
-export function drawReview(issue, fresh, { go, openProject }) {
+export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
   const { id, repo, fix, gone } = issue;
   if (commit !== fix.commit || fresh) {
     if (commit !== fix.commit) { rejected.clear(); decided.clear(); parts = null; }
@@ -40,7 +41,7 @@ export function drawReview(issue, fresh, { go, openProject }) {
       if (!$("review").hidden) redo();
     });
   }
-  const redo = () => drawReview(issue, false, { go, openProject });
+  const redo = () => drawReview(issue, false, { go, openProject, keptOpen });
   const keep = parts?.filter(part => !rejected.has(part.id)).map(part => part.id) ?? [];
   const actions = fix.approved
     ? [button("Open project", () => openProject(repo)), button("Set aside", () => attempt(() => api.setSkipped(id, true)), "plain", { title: "Frees this project for its next fix. You can bring it back later." })]
@@ -59,6 +60,7 @@ export function drawReview(issue, fresh, { go, openProject }) {
     fix.rejected && make("p", { className: "quiet" }, `You left out ${fix.rejected === 1 ? "1 part" : `${fix.rejected} parts`} of the first version, so this summary may mention more than is here.`),
     ...(parts ? parts.map(part => fix.approved ? make("article", { className: "part" }, make("header", {}, make("span", { className: "path" }, part.path)), lines(part)) : partBox(part, redo)) : [make("p", { className: "quiet" }, "Loading the changes")]),
     make("ul", { className: "facts" }, fact("Tests passed", "The project’s own tests, with no internet"), fact("Second check passed", "Another model read the change"), fact("AI use is stated", "It is in the pull request text")),
+    fix.trail && keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)),
     fix.approved && make("h2", {}, "Pull request text"),
     fix.approved && make("div", { className: "sheet pad report" }, text),
     fix.approved && make("div", { className: "actions" }, button("Copy text", event => attempt(() => copy(event.target, text)))),
