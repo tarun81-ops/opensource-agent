@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import { findProgram } from "./programs.js";
@@ -47,6 +47,13 @@ export class Copies extends Workspace {
   async export(repo) {
     const target = await mkdtemp(join(this.root, "export-"));
     await git(this.folder(repo), "checkout-index", "--all", `--prefix=${target}${sep}`);
+    // The tests run without the right to read other users' files.
+    await chmod(target, 0o755);
+    if (process.umask() & 0o055) {
+      for (const entry of await readdir(target, { recursive: true, withFileTypes: true })) {
+        if (!entry.isSymbolicLink()) await chmod(join(entry.parentPath, entry.name), entry.isDirectory() ? 0o755 : (await stat(join(entry.parentPath, entry.name))).mode | 0o444);
+      }
+    }
     return target;
   }
 

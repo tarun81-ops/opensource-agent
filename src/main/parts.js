@@ -1,8 +1,12 @@
-const PROJECT = /^(package\.json|pyproject\.toml|setup\.py|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|Gemfile|composer\.json|mix\.exs|[^/]+\.(csproj|sln))$/;
+import { PROJECT } from "./kinds.js";
+
 const SIDE = /(^|\/)(examples?|docs?|tests?|__tests__|fixtures|vendor|node_modules)(\/|$)/i;
 const SETUP = [
   "pyproject.toml", "setup.py", "setup.cfg", "tox.ini", "noxfile.py", "requirements.txt", "requirements-dev.txt", "requirements/tests.txt", "package.json",
   "Makefile", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "uv.lock", ".nvmrc", ".python-version",
+  "go.mod", "Cargo.toml", "rust-toolchain.toml", "rust-toolchain", "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradlew", "gradle/wrapper/gradle-wrapper.properties",
+  "Gemfile", "Rakefile", ".ruby-version", ".rspec", "composer.json", "phpunit.xml", "phpunit.xml.dist", "global.json", "Directory.Build.props", "mix.exs", ".tool-versions",
+  "CMakeLists.txt", "meson.build", "pubspec.yaml", "Package.swift", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
 ];
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const MAX_WORKFLOWS = 3;
@@ -13,6 +17,9 @@ const folderOf = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 export function findPart(paths, { title, body }, places) {
   const parts = new Set(paths.filter(path => PROJECT.test(path.slice(path.lastIndexOf("/") + 1))).map(folderOf));
   if (parts.has("") || !parts.size) return "";
+  // A .NET project is tested through the solution above it.
+  const solutions = new Set(paths.filter(path => /\.slnx?$/.test(path)).map(folderOf));
+  for (const part of parts) if (!solutions.has(part) && [...solutions].some(folder => part.startsWith(`${folder}/`))) parts.delete(part);
   const usable = [...parts].filter(part => /^[\w@][\w@./-]*$/.test(part) && !SIDE.test(part));
   const nearest = path => {
     let folder = folderOf(path);
@@ -34,7 +41,7 @@ export function findPart(paths, { title, body }, places) {
 
 /** Only the parts of package.json that say how to install and test. */
 function short(path, text) {
-  if (/lock/.test(path)) return text.slice(0, 100);
+  if (/lock|gradlew$/.test(path)) return text.slice(0, 100);
   if (!path.endsWith("package.json")) return text.slice(0, 6000);
   try {
     const { scripts, engines, packageManager, workspaces, type, devDependencies, jest } = JSON.parse(text);
@@ -53,10 +60,14 @@ export async function setupFiles(copies, repo, paths, part, guide) {
     const text = known.has(path) && await read(path);
     if (text) files[path] = short(path, text);
   }
+  for (const path of paths.filter(path => /\.(sln|slnx|csproj|fsproj|gemspec|cabal)$/.test(path) && (!part || path.startsWith(`${part}/`))).slice(0, 12)) {
+    const text = await read(path);
+    if (text) files[path] = text.slice(0, 1500);
+  }
   const workflows = [];
   for (const path of paths.filter(path => WORKFLOW.test(path)).slice(0, 80)) {
     const text = await read(path);
-    if (!text || !/\b(test|tests|pytest|vitest|jest|tox|nox)\b/i.test(text)) continue;
+    if (!text || !/\b(test|tests|pytest|vitest|jest|tox|nox|rspec|phpunit|ctest|gradlew|mvnw?|check)\b/i.test(text)) continue;
     const about = !part || new RegExp(`${part.replace(/[.]/g, "\\.")}(?![\\w-])`).test(text);
     if (about) workflows.push({ path, text, rank: (/unit/i.test(text) ? 2 : 0) + (/test|ci\b/i.test(path) ? 1 : 0) - (/publish|deploy|release/i.test(path) ? 3 : 0) });
   }

@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { IMAGE, shorten } from "./sandbox.js";
+import { canRun, shorten } from "./sandbox.js";
 import { findPart, setupFiles } from "./parts.js";
 
 const RETRIES = 2;
 const PLAN_RETRIES = 2;
 const KEYS = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{36}|\bgithub_pat_\w{40}|\bAKIA[A-Z0-9]{16}\b|\bsk-ant-[\w-]{20}|\bxox[abp]-[\w-]{20}/;
 const AUTOMATION = /^(\.github\/(workflows|actions)\/|\.gitlab-ci|\.circleci\/|\.husky\/|\.pre-commit-config|\.git(modules|attributes)$)/;
-const TEST_SETUP = /(^|\/)(conftest\.py|pytest\.ini|tox\.ini|noxfile\.py|setup\.cfg|pyproject\.toml|package\.json|Makefile|(jest|vitest|vite|playwright|karma|babel)\.config\.\w+|\.mocharc\.\w+)$/;
+const TEST_SETUP = /(^|\/)(conftest\.py|pytest\.ini|tox\.ini|noxfile\.py|setup\.cfg|pyproject\.toml|package\.json|Makefile|pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle-wrapper\.properties|gradlew|Cargo\.toml|Gemfile|Rakefile|\.rspec|composer\.json|phpunit\.xml(\.dist)?|[^/]+\.(csproj|fsproj|slnx?|runsettings)|Directory\.Build\.(props|targets)|mix\.exs|CMakeLists\.txt|(jest|vitest|vite|playwright|karma|babel)\.config\.\w+|\.mocharc\.\w+)$/;
 const MAX_FILES = 15;
 const MAX_CHANGE = 60_000;
 
@@ -46,7 +46,8 @@ export function problemsIn({ diff, files }) {
 export function isSound({ install, test }) {
   const hides = command => /[|;`\n]|(^|[^&])&([^&]|$)/.test(command);
   const oldCode = /\bpip3? install\b/.test(install) && /\s\.(\[|\s|\/|$)/.test(install) && !/\s(-e|--editable)\b/.test(install);
-  return Boolean(test.trim()) && !hides(test) && !oldCode;
+  const skips = /-DskipTests|-Dmaven\.test\.(skip|failure\.ignore)|-x test\b|\bmake (-\w*[ik]|--(ignore-errors|keep-going))|--no-run\b|--passWithNoTests|--collect-only/.test(test);
+  return Boolean(test.trim()) && !hides(test) && !skips && !oldCode;
 }
 
 async function withExport(copies, repo, use) {
@@ -77,6 +78,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
     if (!ready.passed) return stuck("What the project needs could not be installed, so its tests cannot run.", { output: `$ ${plan.install}\n${ready.output}` });
     log("Running the tests before the change", 0);
     const before = await sandbox.test(image, source, plan, [], signal);
+    if (before.empty) return stuck("The test command finished without running any test.", { output: `$ ${plan.test}\n${before.output}` });
     if (!before.passed) return stuck("The project's tests already fail before any change, so a fix cannot be proven.", { output: `$ ${plan.test}\n${before.output}` });
   });
   try {
@@ -94,11 +96,11 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
         const answer = await claude.plan({ folder: part || ".", files: setup, tries: [...tries] });
         if (!answer.possible) return stuck(`The project's tests cannot run here. ${answer.reason ?? ""}`.trim(), failed ? { output: failed.fix.output } : {});
         plan = inPart(part, answer);
-        if (!IMAGE.test(plan.image)) failed = stuck("This kind of project cannot be tested here yet.", { output: `${plan.image} is not one of the allowed images.` });
+        if (!canRun(plan)) failed = stuck("This kind of project cannot be tested here yet.", { output: `${[plan.image, ...(plan.services ?? []).map(item => item.image)].join(", ")} is not something the app may run.` });
         else if (!isSound(plan)) failed = stuck("Claude did not find a reliable way to run this project's tests.", { output: `$ ${plan.install}\n$ ${plan.test}\nThe test command could hide a failure, or tests an installed copy of the old code.` });
         else failed = await baseline(plan);
         if (!failed) break;
-        tries.push({ image: answer.image, install: answer.install, test: answer.test, problem: failed.fix.problem, output: shorten(failed.fix.output, 4000) });
+        tries.push({ image: answer.image, install: answer.install, test: answer.test, services: answer.services, problem: failed.fix.problem, output: shorten(failed.fix.output, 4000) });
         await sandbox.remove(image).catch(() => {});
       }
     }

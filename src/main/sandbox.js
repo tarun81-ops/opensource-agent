@@ -1,20 +1,29 @@
 import { spawn } from "node:child_process";
+import { setTimeout as wait } from "node:timers/promises";
 import { childEnv } from "./claude.js";
+import { IMAGE, MAX_SERVICES, ranNothing, service } from "./kinds.js";
 import { findProgram } from "./programs.js";
 
-export const IMAGE = /^(python:3\.(9|1\d)|node:(20|22|24|26))(-slim)?$/;
-// DAC_OVERRIDE only lets the container read and replace files inside its own copy.
-const LIMITS = ["--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--memory", "4g", "--cpus", "2", "--pids-limit", "512"];
-// Installing system packages changes owners and users inside the container. The tests themselves run without these.
-const FOR_INSTALL = ["CHOWN", "FOWNER", "SETUID", "SETGID"].flatMap(right => ["--cap-add", right]);
+const LIMITS = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "4g", "--cpus", "2", "--pids-limit", "512"];
+// Installing system packages changes owners and users inside the container. The tests run without any of these rights.
+const FOR_INSTALL = ["DAC_OVERRIDE", "CHOWN", "FOWNER", "SETUID", "SETGID"].flatMap(right => ["--cap-add", right]);
+// The tests run as an ordinary user, as they do for the maintainers. The install gets the same home folder, so what it downloads is found again.
+const USER = "1234";
+const HOME = "/home/tester";
+const BEFORE_INSTALL = `mkdir -p ${HOME} && echo "tester:x:${USER}:${USER}::${HOME}:/bin/sh" >> /etc/passwd && echo "tester:x:${USER}:" >> /etc/group && sed -i "s#^\\(root:.*\\):/root:#\\1:${HOME}:#" /etc/passwd`;
+const AFTER_INSTALL = `chown -R ${USER}:${USER} /work ${HOME} && for folder in /go /usr/local/cargo /usr/local/bundle; do if [ -d $folder ]; then chmod -R a+rwX $folder; fi; done`;
 const MINUTES = 15;
 const INSTALL_MINUTES = 30;
+const SERVICE_SECONDS = 120;
+const KEPT = 50_000;
 const NOT_RUNNING = "Docker is not running. Start Docker, then try again.";
-const COPY = "cp -r --preserve=mode,links,timestamps /src/. /work/ && export SETUPTOOLS_SCM_PRETEND_VERSION=1.0.0";
+const COPY = "cp -rf --preserve=mode,links,timestamps /src/. /work/ && export SETUPTOOLS_SCM_PRETEND_VERSION=1.0.0 CI=true";
 
 export function shorten(text, size = 6000) {
   return text.length > size ? text.slice(-size) : text;
 }
+
+export const canRun = ({ image, services = [] }) => IMAGE.test(image) && services.length <= MAX_SERVICES && services.every(item => service(item));
 
 const stopWork = message => Object.assign(new Error(message), { stop: true });
 
@@ -22,7 +31,7 @@ function docker(args, signal) {
   return new Promise((resolve, reject) => {
     const child = spawn(findProgram("docker"), args, { env: childEnv(), windowsHide: true, signal });
     let output = "";
-    const add = text => { output = shorten(output + text, 50_000); };
+    const add = text => { output = shorten(output + text, KEPT); };
     child.stdout.setEncoding("utf8").on("data", add);
     child.stderr.setEncoding("utf8").on("data", add);
     child.on("error", reject).on("close", code => resolve({ code, output }));
@@ -51,39 +60,62 @@ export class Sandbox {
     // Not interruptible: Docker would still make the container after this side had stopped waiting for it.
     const made = await this.#docker([
       "create", "--name", container, ...LIMITS, ...options, "--mount", `type=bind,src=${source},dst=/src,readonly`,
-      "--workdir", "/work", image, "sh", "-c", script, "sh", ...values,
+      "--workdir", "/work", "--env", `HOME=${HOME}`, image, "sh", "-c", script, "sh", ...values,
     ]);
     try {
       signal?.throwIfAborted();
       if (made.code !== 0) throw stopWork(`Docker could not start the tests. ${made.output.trim().slice(-200)}`);
       const { code, output } = await this.#docker(["start", "--attach", container], signal ? AbortSignal.any([signal, limit]) : limit);
-      return { passed: code === 0, output: shorten(output) };
+      return { passed: code === 0, output: shorten(output), empty: output.length < KEPT && ranNothing(output) };
     } catch (error) {
       signal?.throwIfAborted();
       if (limit.aborted) return { passed: false, output: `Stopped after ${minutes} minutes.` };
       throw error;
     } finally {
-      if (!keep || signal?.aborted) await this.#docker(["rm", "-f", container]);
+      if (!keep || signal?.aborted) await this.#docker(["rm", "-f", "-v", container]);
     }
+  }
+
+  async #pull(image, signal) {
+    if ((await this.#docker(["image", "inspect", image], signal)).code === 0) return;
+    const { code, output } = await this.#docker(["pull", "--quiet", image], signal);
+    if (code !== 0) throw stopWork(`Docker could not download ${image}. ${output.trim().slice(-200)}`);
+  }
+
+  /** Starts the databases the tests need. They share one network that reaches nothing else, so the tests find them on localhost. */
+  async #serve(name, services, signal) {
+    const network = index => index ? `container:${name}-service-0` : "none";
+    for (const [index, { image, user, settings, ready }] of services.entries()) {
+      const container = `${name}-service-${index}`;
+      const { code, output } = await this.#docker([
+        "run", "--detach", "--name", container, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "2g", "--pids-limit", "512",
+        "--user", user, "--network", network(index), ...settings.flatMap(setting => ["--env", setting]), image,
+      ]);
+      signal?.throwIfAborted();
+      if (code !== 0) throw stopWork(`Docker could not start ${image}. ${output.trim().slice(-200)}`);
+      const end = Date.now() + SERVICE_SECONDS * 1000;
+      while ((await this.#docker(["exec", container, ...ready], signal)).code !== 0) {
+        if (Date.now() > end) throw new Error(`${image} did not start. ${(await this.#docker(["logs", "--tail", "20", container])).output.trim().slice(-600)}`);
+        await wait(1000, undefined, { signal });
+      }
+    }
+    return services.length ? `container:${name}-service-0` : "none";
   }
 
   /** Installs what the project needs, with internet, and keeps the result as a local image. */
   async prepare(name, source, plan, signal) {
-    if (!IMAGE.test(plan.image)) throw new Error("This kind of project cannot be tested here yet");
+    if (!canRun(plan)) throw new Error("This kind of project cannot be tested here yet");
     if ((await this.#docker(["info"], signal)).code !== 0) throw stopWork(NOT_RUNNING);
-    if ((await this.#docker(["image", "inspect", plan.image], signal)).code !== 0) {
-      const { code, output } = await this.#docker(["pull", "--quiet", plan.image], signal);
-      if (code !== 0) throw stopWork(`Docker could not download ${plan.image}. ${output.trim().slice(-200)}`);
-    }
-    await this.#docker(["rm", "-f", `${name}-run`]);
-    const result = await this.#start({ name, source, image: plan.image, options: FOR_INSTALL, script: `${COPY} && ${plan.install}`, keep: true, minutes: INSTALL_MINUTES, signal });
+    for (const image of [plan.image, ...(plan.services ?? []).map(item => item.image)]) await this.#pull(image, signal);
+    await this.#docker(["rm", "-f", "-v", `${name}-run`]);
+    const result = await this.#start({ name, source, image: plan.image, options: FOR_INSTALL, script: `${BEFORE_INSTALL} && ${COPY} && ${plan.install || "true"} && ${AFTER_INSTALL}`, keep: true, minutes: INSTALL_MINUTES, signal });
     try {
       if (result.passed) {
         const { code, output } = await this.#docker(["commit", `${name}-run`, name]);
         if (code !== 0) throw stopWork(`Docker could not keep the test setup. ${output.trim().slice(-200)}`);
       }
     } finally {
-      await this.#docker(["rm", "-f", `${name}-run`]);
+      await this.#docker(["rm", "-f", "-v", `${name}-run`]);
     }
     signal?.throwIfAborted();
     return result;
@@ -91,18 +123,24 @@ export class Sandbox {
 
   async test(name, source, plan, removed = [], signal) {
     const script = `${COPY} && for file; do rm -f -- "$file"; done && set -- && ${plan.test}`;
-    return this.#start({ name, source, image: name, options: ["--network", "none"], script, values: removed, signal });
+    const services = (plan.services ?? []).map(service);
+    try {
+      const network = await this.#serve(name, services, signal);
+      return await this.#start({ name, source, image: name, options: ["--network", network, "--user", USER], script, values: removed, signal });
+    } finally {
+      if (services.length) await this.#docker(["rm", "-f", "-v", ...services.map((_, index) => `${name}-service-${index}`)]);
+    }
   }
 
   /** Clears what a crash may have left behind. Only this app uses these names. */
   async clean() {
-    const mine = /^contributions-[0-9a-f-]{36}(-run)?$/;
+    const mine = /^contributions-[0-9a-f-]{36}(-run|-service-\d)?$/;
     const names = async (...args) => {
       const { code, output } = await this.#docker(args);
       return code === 0 ? output.split("\n").filter(name => mine.test(name)) : [];
     };
     const containers = await names("ps", "-a", "--format", "{{.Names}}");
-    if (containers.length) await this.#docker(["rm", "-f", ...containers]);
+    if (containers.length) await this.#docker(["rm", "-f", "-v", ...containers]);
     const images = await names("images", "--format", "{{.Repository}}");
     if (images.length) await this.#docker(["image", "rm", "-f", ...images]);
   }

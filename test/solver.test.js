@@ -203,7 +203,7 @@ test("project code runs without internet, extra rights or a writable copy", asyn
     assert.match(args, /--cap-drop ALL/);
     assert.match(args, /no-new-privileges/);
     assert.match(args, /src=\/copy,dst=\/src,readonly/);
-    assert.ok(!/docker\.sock|--privileged| -e |--env/.test(args));
+    assert.ok(!/docker\.sock|--privileged| -e /.test(args));
   }
   assert.ok(!runs[0].includes("--network none"));
   assert.match(runs[1], /--network none/);
