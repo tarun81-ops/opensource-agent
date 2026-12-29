@@ -16,8 +16,8 @@ const DISCUSS_LABELS = /bounty|question|discussion|blocked|needs[- ]?(info|desig
 
 const REPRO = /reproduc|minimal example|\bMRE\b/i;
 const EXPECTED = /expected|actual (result|behaviou?r|output)|instead of/i;
-const FILE_PATH = /\b[\w/-]{1,100}(\.[\w/-]{1,40}){0,3}\.(pyi?|jsx?|tsx?|mjs|cjs|md|rst|toml|json|ya?ml)\b/;
-const ERROR_TEXT = /(Error|Exception)\b|Traceback/;
+const FILE_PATH = /\b[\w/-]{1,100}(\.[\w/-]{1,40}){0,3}\.(pyi?|jsx?|tsx?|mjs|cjs|vue|svelte|go|rs|java|kts?|scala|rb|php|cs|fs|c|cc|cpp|h|hpp|exs?|dart|swift|p[lm]|hs|jl|md|rst|toml|json|ya?ml)\b/;
+const ERROR_TEXT = /(Error|Exception)\b|Traceback|\bpanic(ked)?\b|Segmentation fault/;
 const CLAIM = /(i['’]?ll|i will|can i|i['’]d like to|i would like to|let me|may i|i want to) (\w+ ){0,3}(take|work|fix|pick|handle|tackle)|working on (this|it|a fix)|assign (this |it )?(to )?me|\/assign|\/claim/i;
 
 const READ_LIMIT = 20_000;
