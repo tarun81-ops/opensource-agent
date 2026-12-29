@@ -2,7 +2,7 @@
 
 A desktop code editor for open source contributions. Add GitHub projects, press "Check for new issues", and it sorts their open issues into "ready to fix" and "needs discussion", easiest first. Projects that ban AI are flagged.
 
-For an issue that is ready, it can write the fix: Claude Code reads the code and changes a private copy, the project's own tests run in Docker, and a second model checks the change. You see it only if all of that passed. Then you keep or reject each part. If you reject some, the tests and the check run again on what is left. In a repo with several projects, such as Firecrawl, the app finds the one the issue is about and tests that. If installing it fails, Claude gets the error and corrects the commands, twice at most.
+For an issue that is ready, it can write the fix: Claude Code reads the code and changes a private copy, the project's own tests run in Docker, and a second model checks the change. You see it only if all of that passed. Then you keep or reject each part. If you reject some, the tests and the check run again on what is left. In a repo with several projects, the app finds the one the issue is about and tests that. If installing it fails, Claude gets the error and corrects the commands, twice at most.
 
 ## Needs
 
@@ -48,7 +48,9 @@ If you paste a link to your own fork, the app adds the original project, because
 ## Limits
 
 - It reads GitHub only. It cannot post, push or open a pull request.
-- Fixes are for Python and JavaScript or TypeScript projects whose tests need no database or other service.
+- Fixes work for any project whose tests can run in a Linux container. Tried on real projects in Python, JavaScript and TypeScript, Go, Rust, Java, Ruby, PHP, C# and C. C++, Kotlin, Elixir, Dart, Swift, Perl, Haskell and Julia are allowed but not tried yet.
+- Tests that need PostgreSQL, MySQL, MariaDB, Redis or MongoDB get their own empty database for each run. Other services do not work.
+- Android, iPhone, Mac, Windows-only and Unity projects cannot be tested here. The app says so and writes no fix. When a project's setup fails, the reason is kept, so the next issue does not spend tokens on it again.
 - It works on one fix per project at a time.
 - The Claude steps have been tested with a stand-in, not yet with a real login.
 - Tested on Linux. Mac and Windows have not been tried.
