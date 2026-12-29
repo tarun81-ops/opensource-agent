@@ -1,28 +1,60 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { open, replaceFile, seal } from "./crypto.js";
+
+const SETTINGS = { lockAfter: [10, 30, 60], lockOnSleep: [true, false] };
+const unfinished = issue => issue.status === "solving" || issue.status === "waiting";
+/** Stopped work can start again. A finished fix stays, even when checking only some of its parts was stopped. */
+export const stopped = ({ keep, ...issue }) => unfinished(issue) ? { ...issue, status: issue.fix?.commit ? "fixed" : "queued" } : issue;
+
+const read = path => {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+};
 
 export class Store {
   repos = [];
   issues = [];
   notes = {};
   plans = {};
+  settings = { lockAfter: 10, lockOnSleep: true };
 
-  constructor(folder) {
+  constructor(folder, key) {
     mkdirSync(folder, { recursive: true });
-    this.path = join(folder, "contributions.json");
+    this.key = key;
+    this.path = join(folder, "contributions.dat");
+    const readable = join(folder, "contributions.json");
+    const sealed = read(this.path);
+    const old = sealed ? undefined : read(readable);
     try {
-      const saved = JSON.parse(readFileSync(this.path, "utf8"));
-      this.repos = saved.repos;
-      this.issues = saved.issues.map(issue => issue.status === "solving" || issue.status === "waiting" ? { ...issue, status: "queued" } : issue);
-      this.plans = saved.plans ?? {};
-    } catch (error) {
-      if (error.code !== "ENOENT") renameSync(this.path, join(folder, `contributions.damaged-${Date.now()}.json`));
+      if (sealed) this.#take(JSON.parse(open(key, "data", sealed)));
+      else if (old) this.#take(JSON.parse(old));
+    } catch {
+      renameSync(sealed ? this.path : readable, join(folder, `contributions.damaged-${Date.now()}`));
     }
+    if (old) this.#save();
+    rmSync(readable, { force: true });
+  }
+
+  #take({ repos, issues, plans = {}, settings = {} }) {
+    this.issues = issues.map(stopped);
+    this.repos = repos;
+    this.plans = plans;
+    for (const name of Object.keys(SETTINGS)) if (SETTINGS[name].includes(settings[name])) this.settings[name] = settings[name];
   }
 
   #save() {
-    writeFileSync(`${this.path}.tmp`, JSON.stringify({ repos: this.repos, issues: this.issues, plans: this.plans }), { mode: 0o600 });
-    renameSync(`${this.path}.tmp`, this.path);
+    const { repos, issues, plans, settings } = this;
+    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, settings }))));
+  }
+
+  set(name, value) {
+    if (!Object.hasOwn(SETTINGS, name) || !SETTINGS[name].includes(value)) throw new Error("That is not a setting");
+    this.settings[name] = value;
+    this.#save();
   }
 
   addRepo(name) {

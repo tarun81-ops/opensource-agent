@@ -1,36 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/main/store.js";
 import { checkRepos } from "../src/main/run.js";
 
+const KEY = Buffer.alloc(32, 7);
 const folder = () => mkdtempSync(join(tmpdir(), "contributions-"));
 const found = (number, status = "unrated") => ({ id: `a/b#${number}`, repo: "a/b", number, title: "t", body: "b", aiQuotes: [], score: 1, status });
 
 test("what is saved is there next time", () => {
   const dir = folder();
-  const store = new Store(dir);
+  const store = new Store(dir, KEY);
   store.addRepo("a/b");
   store.addRepo("A/B");
   store.syncIssues("a/b", [found(1)]);
   store.updateIssue("a/b#1", { status: "skipped" });
-  const again = new Store(dir);
+  const again = new Store(dir, KEY);
   assert.deepEqual(again.repos, ["a/b"]);
   assert.equal(again.issues[0].status, "skipped");
-  assert.deepEqual(readdirSync(dir), ["contributions.json"]);
+  assert.deepEqual(readdirSync(dir), ["contributions.dat"]);
 });
 
 test("a damaged file is kept aside instead of being overwritten", () => {
   const dir = folder();
-  writeFileSync(join(dir, "contributions.json"), "{broken");
-  assert.deepEqual(new Store(dir).repos, []);
+  writeFileSync(join(dir, "contributions.dat"), "{broken");
+  assert.deepEqual(new Store(dir, KEY).repos, []);
   assert.ok(readdirSync(dir).some(name => name.startsWith("contributions.damaged")));
 });
 
 test("removing a repo removes its issues", () => {
-  const store = new Store(folder());
+  const store = new Store(folder(), KEY);
   store.addRepo("a/b");
   store.syncIssues("a/b", [found(1)]);
   store.removeRepo("a/b");
@@ -42,7 +43,7 @@ const run = (store, { rate, collect, signal } = {}) => checkRepos({
   collect: collect ?? (async () => ({ issues: [1, 2, 3, 4].map(n => found(n)), complete: true })),
   rate: rate ?? (async batch => batch.map(item => ({ id: item.id, ease: 5, ready: true, ai_rule: "none", reason: "r" }))),
 });
-const withRepo = () => { const store = new Store(folder()); store.addRepo("a/b"); return store; };
+const withRepo = () => { const store = new Store(folder(), KEY); store.addRepo("a/b"); return store; };
 
 test("found issues are rated and queued", async () => {
   const store = withRepo();
@@ -106,14 +107,49 @@ test("ratings and skips survive a new check, unless something changed", () => {
 
 test("a finished fix stays when its issue is closed, and stopped work can be started again", () => {
   const folder = mkdtempSync(join(tmpdir(), "store-"));
-  const store = new Store(folder);
+  const store = new Store(folder, KEY);
   store.addRepo("a/b");
   store.syncIssues("a/b", [found(1), found(2)]);
   store.updateIssue("a/b#1", { ease: 9, status: "fixed", fix: { commit: "c", files: [] } });
   store.updateIssue("a/b#2", { ease: 9, status: "solving" });
   store.syncIssues("a/b", [{ ...found(2) }]);
   assert.deepEqual(store.issues.map(item => [item.status, Boolean(item.gone)]), [["fixed", true], ["solving", false]]);
-  assert.deepEqual(new Store(folder).issues.map(item => item.status), ["fixed", "queued"]);
+  assert.deepEqual(new Store(folder, KEY).issues.map(item => item.status), ["fixed", "queued"]);
   store.syncIssues("a/b", [found(1, "discuss"), found(2)]);
   assert.equal(store.issues[0].status, "fixed");
+});
+
+test("the saved file cannot be read without the key", () => {
+  const dir = folder();
+  new Store(dir, KEY).addRepo("secret/project");
+  assert.ok(!readFileSync(join(dir, "contributions.dat")).includes("secret/project"));
+});
+
+test("a list saved before there was a login is taken over, and the readable file goes away", () => {
+  const dir = folder();
+  writeFileSync(join(dir, "contributions.json"), JSON.stringify({ repos: ["a/b"], issues: [found(1)] }));
+  assert.deepEqual(new Store(dir, KEY).repos, ["a/b"]);
+  assert.ok(!existsSync(join(dir, "contributions.json")));
+  assert.deepEqual(new Store(dir, KEY).issues.map(item => item.number), [1]);
+});
+
+test("settings have safe defaults and refuse other values", () => {
+  const dir = folder();
+  const store = new Store(dir, KEY);
+  assert.deepEqual(store.settings, { lockAfter: 10, lockOnSleep: true });
+  store.set("lockAfter", 30);
+  assert.throws(() => store.set("lockAfter", 0), /setting/);
+  assert.throws(() => store.set("lockOnSleep", "no"), /setting/);
+  assert.throws(() => store.set("__proto__", {}), /setting/);
+  assert.deepEqual(new Store(dir, KEY).settings, { lockAfter: 30, lockOnSleep: true });
+});
+
+test("a fix stays ready when checking its kept parts was interrupted", () => {
+  const dir = folder();
+  const store = new Store(dir, KEY);
+  store.addRepo("a/b");
+  store.syncIssues("a/b", [found(1)]);
+  store.updateIssue("a/b#1", { status: "waiting", keep: [0], fix: { commit: "c", files: [] } });
+  const [issue] = new Store(dir, KEY).issues;
+  assert.deepEqual([issue.status, issue.keep], ["fixed", undefined]);
 });
