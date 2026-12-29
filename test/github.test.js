@@ -52,3 +52,20 @@ test("a search limit is waited out", async () => {
   await github.search("x");
   assert.deepEqual(waits, [2000]);
 });
+
+test("a fork leads to the project it was copied from", async () => {
+  const seen = [];
+  const github = new GitHub({ fetch: async url => {
+    seen.push(url);
+    return reply(url.endsWith("/me/click") ? { full_name: "me/click", fork: true, source: { full_name: "pallets/click" } } : { full_name: "pallets/click", fork: false });
+  } });
+  assert.deepEqual(await github.original("me/click"), { name: "pallets/click", fork: true });
+  assert.deepEqual(await github.original("Pallets/Click"), { name: "pallets/click", fork: false });
+  assert.deepEqual(seen, ["https://api.github.com/repos/me/click", "https://api.github.com/repos/Pallets/Click"]);
+});
+
+test("a project that GitHub does not know is null, and other trouble is an error", async () => {
+  assert.equal(await new GitHub({ fetch: async () => reply("{}", { status: 404 }) }).original("a/b"), null);
+  await assert.rejects(new GitHub({ fetch: async () => reply("{}", { status: 500 }) }).original("a/b"), /error 500/);
+  await assert.rejects(new GitHub({ fetch: async () => reply({ full_name: "a/b is:pr" }) }).original("a/b"), /project name/);
+});

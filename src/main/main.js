@@ -201,11 +201,16 @@ const entrance = {
 
 const actions = {
   state: snapshot,
-  addRepo(text) {
+  async addRepo(text) {
     const repo = parseRepo(String(text));
     if (!repo) throw new Error("Use a GitHub link or owner/name");
-    store.addRepo(repo);
+    const github = new GitHub({ token: await githubToken(), signal: AbortSignal.timeout(8000), fetch: net.fetch, wait: async () => { throw new Error("GitHub is busy"); } });
+    // Without an answer the project is added as it was typed, so this also works offline.
+    const found = await github.original(repo).catch(() => ({ name: repo, fork: false }));
+    if (!found) throw new Error(`GitHub has no public project ${repo}`);
+    store.addRepo(found.name);
     refresh();
+    return found.fork ? { copy: repo, name: found.name } : null;
   },
   removeRepo(repo) {
     if (store.issues.some(issue => issue.repo === known(repo) && issue.status === "solving")) throw new Error("Pause the work first");

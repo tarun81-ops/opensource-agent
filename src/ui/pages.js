@@ -57,9 +57,9 @@ function addForm(id) {
   const input = make("input", { id, placeholder: "owner/name or a GitHub link", autocomplete: "off", spellcheck: false, required: true });
   const form = make("form", { className: "add" }, make("label", {}, "GitHub project ", input), make("button", { type: "submit", className: "primary" }, "Add"), make("p", { className: "error", attributes: { role: "alert" } }));
   onSubmit(form, async () => {
-    await api.addRepo(input.value);
+    const fork = await api.addRepo(input.value);
     input.value = "";
-    tell("Project added. Check for new issues to see what it needs.");
+    tell(fork ? `${fork.copy} is a copy of ${fork.name}, so ${fork.name} was added. That is where the issues are.` : "Project added. Check for new issues to see what it needs.");
   });
   return form;
 }

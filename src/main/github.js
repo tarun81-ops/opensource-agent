@@ -42,7 +42,7 @@ export class GitHub {
       const spent = response.headers.get("x-ratelimit-remaining") === "0";
       if (!(after || spent || response.status === 429) || attempt === 2) {
         const reason = { 401: "GitHub did not accept the sign-in", 404: "not found on GitHub", 422: "not found on GitHub, or it is private" };
-        throw new Error(reason[response.status] ?? `GitHub answered with error ${response.status}`);
+        throw Object.assign(new Error(reason[response.status] ?? `GitHub answered with error ${response.status}`), { status: response.status });
       }
       const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000 - Date.now();
       await this.wait(Math.min(Math.max(after ? after * 1000 : reset, 1000), 90_000));
@@ -51,6 +51,19 @@ export class GitHub {
 
   search(query, page = 1) {
     return this.#api(`search/issues?${new URLSearchParams({ q: query, sort: "created", per_page: 100, page })}`);
+  }
+
+  /** Forks have no issues of their own, so the work is found in the project that was copied. */
+  async original(repo) {
+    try {
+      const { full_name, fork, source } = await this.#api(`repos/${repo}`);
+      const name = fork ? source?.full_name : full_name;
+      if (!isRepo(name)) throw new Error("GitHub sent a project name that cannot be used");
+      return { name, fork: Boolean(fork) };
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
   }
 
   async searchAll(query) {
