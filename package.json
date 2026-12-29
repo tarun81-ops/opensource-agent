@@ -1,0 +1,30 @@
+{
+  "name": "contributions",
+  "productName": "Contributions",
+  "version": "0.1.0",
+  "description": "A code editor for making open source contributions",
+  "private": true,
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "npm run build && electron .",
+    "test": "node --test test/*.test.js",
+    "test:sandbox": "node test/sandbox.e2e.js",
+    "test:app": "npm run build && node test/app.e2e.js"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "monaco-editor": "^0.58.0",
+    "node-pty": "^1.1.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1"
+  },
+  "overrides": {
+    "dompurify": "3.5.2"
+  }
+}
