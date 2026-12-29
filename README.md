@@ -2,7 +2,7 @@
 
 A desktop code editor for open source contributions. Add GitHub projects, press "Check for new issues", and it sorts their open issues into "ready to fix" and "needs discussion", easiest first. Projects that ban AI are flagged.
 
-For an issue that is ready, it can write the fix: Claude Code reads the code and changes a private copy, the project's own tests run in Docker, and a second model checks the change. You see it only if all of that passed. Then you keep or reject each part. If you reject some, the tests and the check run again on what is left.
+For an issue that is ready, it can write the fix: Claude Code reads the code and changes a private copy, the project's own tests run in Docker, and a second model checks the change. You see it only if all of that passed. Then you keep or reject each part. If you reject some, the tests and the check run again on what is left. In a repo with several projects, such as Firecrawl, the app finds the one the issue is about and tests that. If installing it fails, Claude gets the error and corrects the commands, twice at most.
 
 ## Needs
 
