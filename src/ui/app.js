@@ -3,8 +3,10 @@ import "@fontsource-variable/geist-mono";
 import "./style.css";
 import { $, api, attempt } from "./dom.js";
 import { closeGate, openGate } from "./gate.js";
-import { draw, go, setUpPages } from "./pages.js";
-import { enterWorkspace, openProject, saveAll, setRepos, workspaceKey } from "./workspace.js";
+import { moveSide, movePanel, resetLayout, toggleFocus, togglePanel, toggleSide } from "./layout.js";
+import { draw, go, setUpPages, state } from "./pages.js";
+import { pick } from "./picker.js";
+import { enterWorkspace, openProject, saveAll, setRepos, workspaceCommands, workspaceKey } from "./workspace.js";
 
 let entered = false;
 
@@ -38,12 +40,42 @@ api.on("state", show);
 api.on("locking", () => attempt(lock));
 api.on("locked", closeGate);
 
+function commands() {
+  const here = !$("workspace").hidden;
+  const there = work => () => { go("workspace"); work(); };
+  return [
+    ...(here ? workspaceCommands() : []),
+    { text: "Show or hide the side bar", note: "Ctrl+B", run: there(toggleSide) },
+    { text: "Show or hide the terminal", note: "Ctrl+J", run: there(togglePanel) },
+    { text: "Move the side bar to the other side", run: there(moveSide) },
+    { text: "Move the terminal to the right or the bottom", run: there(movePanel) },
+    { text: "Focus mode on or off", run: there(toggleFocus) },
+    { text: "Reset layout", run: there(resetLayout) },
+    ...["Home", "Issues", "Workspace", "Settings"].map(name => ({ text: `Go to ${name}`, run: () => go(name.toLowerCase()) })),
+    ...state.repos.map(({ name }) => ({ text: `Open ${name}`, note: "project", run: () => openInWorkspace(name) })),
+    state.running ? { text: "Pause", run: () => attempt(() => api.pause()) } : { text: "Check for new issues", run: () => attempt(() => api.start()) },
+    { text: "Lock the app", note: "Ctrl+L", run: () => attempt(lock) },
+  ];
+}
+
+function command(event) {
+  const key = event.key.toLowerCase(), here = !$("workspace").hidden;
+  if (event.shiftKey && key === "p") {
+    const all = commands();
+    pick("Command", words => all.filter(({ text }) => words.every(word => text.toLowerCase().includes(word))));
+  } else if (here && !event.shiftKey && (key === "j" || event.code === "Backquote")) togglePanel();
+  // The shell in the terminal needs the other keys itself.
+  else if (event.target.closest?.("#terminal")) return false;
+  else if (key === "l" && !event.shiftKey) attempt(lock);
+  else if (here && key === "b" && !event.shiftKey) toggleSide();
+  else return here && workspaceKey(event);
+  return true;
+}
+
 addEventListener("keydown", event => {
-  if ($("app").hidden || !(event.metaKey || event.ctrlKey) || event.altKey || event.target.closest?.("#terminal") || document.querySelector("dialog[open]")) return;
-  if (event.key.toLowerCase() === "l" && !event.shiftKey) {
-    event.preventDefault();
-    attempt(lock);
-  } else if (!$("workspace").hidden && workspaceKey(event)) event.preventDefault();
+  if ($("app").hidden || !(event.metaKey || event.ctrlKey) || event.altKey || document.querySelector("dialog[open]") || !command(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
 }, true);
 
 /** The editor and terminal both use Tab themselves, so F6 is the way out of them. */

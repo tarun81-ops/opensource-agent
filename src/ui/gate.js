@@ -64,6 +64,7 @@ export async function openGate(enter) {
 
 export function closeGate() {
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  if ($("menu").matches(":popover-open")) $("menu").hidePopover();
   $("the-code").textContent = "";
   show("sign-in");
 }

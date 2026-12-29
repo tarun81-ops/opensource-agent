@@ -3,11 +3,14 @@ import "monaco-editor/basic-languages/monaco.contribution.js";
 import * as monaco from "monaco-editor/editor/editor.api.js";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
-import { $, api, attempt, make, redraw, tell } from "./dom.js";
+import { $, api, attempt, make, tell } from "./dom.js";
+import { newEntry, setUpExplorer, showExplorer } from "./explorer.js";
+import { showSidePanel } from "./layout.js";
+import { pick } from "./picker.js";
 
-const FOLDER_LIMIT = 500;
-let project = null, file = null, repos = [], listing = { all: [], changed: [] };
-const files = new Map(), screens = new Map(), openFolders = new Set();
+const NOTHING = { all: [], changed: [], added: [], empty: [] };
+let project = null, file = null, repos = [], listing = { ...NOTHING };
+const files = new Map(), screens = new Map();
 
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const colour = name => {
@@ -63,13 +66,15 @@ async function save(key) {
     tell(`${item.path} was not saved. ${error.message}. Copy your edits, then close the file and open it again.`, true);
   });
   await item.saving;
+  refreshSoon();
 }
 
-async function openFile(repo, path, at) {
+async function load(repo, path) {
   const key = keyOf(repo, path);
   if (!files.has(key)) {
     const content = await attempt(() => api.readFile(repo, path));
-    if (!content || files.has(key)) return;
+    if (!content) return null;
+    if (files.has(key)) return key;
     const uri = monaco.Uri.from({ scheme: "project", authority: repo.replace("/", "."), path: `/${path}` });
     const original = monaco.editor.createModel(content.original, undefined, uri.with({ scheme: "original" }));
     const model = monaco.editor.createModel(content.text, undefined, uri);
@@ -81,6 +86,12 @@ async function openFile(repo, path, at) {
     });
     files.set(key, item);
   }
+  return key;
+}
+
+async function openFile(repo, path, at) {
+  const key = await load(repo, path);
+  if (!key) return;
   await showFile(key);
   if (!at) return;
   editor.setSelection(new monaco.Range(at.line, at.column, at.line, at.column + at.length));
@@ -108,21 +119,29 @@ async function showFile(key) {
   await reread(key);
 }
 
+function drop(key, item = files.get(key)) {
+  if (file === key) {
+    file = null;
+    editor.setModel(null);
+    diff.setModel(null);
+  }
+  files.delete(key);
+  item.model.dispose();
+  item.original.dispose();
+}
+
 async function closeFile(key) {
   await save(key);
   const item = files.get(key);
   if (!item || (edited(item) && !confirm(`Close ${item.path} and lose the edits that were not saved?`))) return;
   const keys = [...files.keys()];
-  const next = keys[keys.indexOf(key) + 1] ?? keys[keys.indexOf(key) - 1] ?? null;
-  if (file === key) {
-    file = next;
-    drawEditor();
-  }
-  files.delete(key);
+  const next = file === key ? keys[keys.indexOf(key) + 1] ?? keys[keys.indexOf(key) - 1] ?? null : file;
   if ($("message").textContent.startsWith(`${item.path} was not saved`)) tell("");
-  item.model.dispose();
-  item.original.dispose();
+  drop(key);
+  file = next;
   drawTabs();
+  drawEditor();
+  drawTree();
 }
 
 function drawTabs() {
@@ -164,40 +183,54 @@ function drawProjects() {
   $("project").disabled = !repos.length;
 }
 
-/** Only open folders are drawn, so large projects stay quick. */
 function drawTree() {
-  const changed = new Set(listing.changed), current = files.get(file);
-  const rows = [];
-  const add = (paths, start, depth) => {
-    const folders = new Map(), here = [];
-    for (const path of paths) {
-      const end = path.indexOf("/", start);
-      if (end < 0) here.push(path);
-      else {
-        const name = path.slice(0, end);
-        if (!folders.has(name)) folders.set(name, []);
-        folders.get(name).push(path);
-      }
+  const item = files.get(file);
+  showExplorer({ repo: project, listing, current: item?.repo === project ? item.path : null });
+}
+
+let waiting;
+function refreshSoon() {
+  waiting ??= setTimeout(async () => {
+    await refreshFiles();
+    waiting = undefined;
+  }, 700);
+}
+
+/** The open files at a path or inside it. */
+const under = path => [...files].filter(([, item]) => item.repo === project && (item.path === path || item.path.startsWith(`${path}/`)));
+
+async function saveUnder(path) {
+  await Promise.all(under(path).map(([key]) => save(key)));
+  if (under(path).some(([, item]) => edited(item))) throw new Error("Save or close the changed files there first");
+}
+
+async function renameEntry(from, to) {
+  const repo = project;
+  await saveUnder(from);
+  const moving = new Set(under(from).map(([key]) => key));
+  await api.renameEntry(repo, from, to);
+  const before = [...files], shown = file;
+  if (moving.has(file)) drop(file);
+  files.clear();
+  for (const [key, item] of before) {
+    if (!moving.has(key)) {
+      files.set(key, item);
+      continue;
     }
-    const style = `padding-left: ${12 + depth * 16}px`;
-    for (const [folder, inside] of [...folders].slice(0, FOLDER_LIMIT)) {
-      const isOpen = openFolders.has(folder);
-      rows.push(make("button", { type: "button", key: `${folder}/`, className: "folder", style, title: folder, attributes: { "aria-expanded": String(isOpen) }, onclick: () => {
-        isOpen ? openFolders.delete(folder) : openFolders.add(folder);
-        drawTree();
-      } }, folder.slice(start)));
-      if (isOpen) add(inside, folder.length + 1, depth + 1);
-    }
-    for (const path of here.slice(0, FOLDER_LIMIT)) {
-      const item = make("button", { type: "button", key: path, style, title: path, onclick: () => openFile(project, path) }, path.slice(start), changed.has(path) && make("span", { className: "quiet" }, "changed"));
-      if (current?.repo === project && current.path === path) item.setAttribute("aria-current", "true");
-      rows.push(item);
-    }
-    const left = Math.max(0, folders.size - FOLDER_LIMIT) + Math.max(0, here.length - FOLDER_LIMIT);
-    if (left) rows.push(make("p", { className: "quiet", style }, `${left} more. Press Ctrl + P to find a file.`));
-  };
-  add([...new Set([...listing.all, ...listing.changed])].sort(), 0, 0);
-  redraw($("tree"), ...rows);
+    drop(key, item);
+    const next = await load(repo, to + item.path.slice(from.length));
+    if (key === shown) file = next;
+  }
+  drawTabs();
+  drawEditor();
+}
+
+async function removeEntry(path) {
+  const repo = project;
+  await saveUnder(path);
+  await api.trashEntry(repo, path);
+  for (const [key, item] of [...files]) if (item.repo === repo && (item.path === path || item.path.startsWith(`${path}/`))) await closeFile(key);
+  await refreshFiles();
 }
 
 function stepThrough(place) {
@@ -218,7 +251,6 @@ export async function openProject(repo) {
   $("download").textContent = "";
   if (listed && repos.includes(repo)) {
     if (project !== repo) {
-      openFolders.clear();
       $("results").replaceChildren();
       $("found").textContent = "";
     }
@@ -231,13 +263,17 @@ export async function openProject(repo) {
   drawEditor();
 }
 
-function showSide(name) {
-  $("tree").hidden = name !== "files";
+export function showSide(name) {
+  showSidePanel();
+  $("explorer").hidden = name !== "files";
   $("search").hidden = name !== "search";
   $("show-files").setAttribute("aria-pressed", String(name === "files"));
   $("show-search").setAttribute("aria-pressed", String(name === "search"));
   if (name === "search") $("words").select();
-  else refreshFiles();
+  else {
+    refreshFiles();
+    ($("tree").querySelector("[aria-current], button") ?? $("show-files")).focus();
+  }
 }
 
 let searches = 0, searchTimer;
@@ -261,39 +297,31 @@ async function search() {
   })]));
 }
 
-function drawMatches() {
-  const words = $("query").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const changed = new Set(listing.changed);
-  const matches = [...listing.changed, ...listing.all.filter(path => !changed.has(path))]
-    .filter(path => words.every(word => path.toLowerCase().includes(word)))
+async function findFile() {
+  await refreshFiles();
+  const changed = new Set(listing.changed), added = new Set(listing.added);
+  const all = [...listing.changed, ...listing.all.filter(path => !changed.has(path))];
+  pick("File name", words => all.filter(path => words.every(word => path.toLowerCase().includes(word)))
     .sort((a, b) => words.length ? a.length - b.length : 0)
-    .slice(0, 50);
-  $("matches").replaceChildren(...matches.map(path => make("li", {}, make("button", {
-    onclick: () => { $("finder").close(); openFile(project, path); },
-  }, path, ...(changed.has(path) ? [make("span", { className: "quiet" }, "  changed")] : [])))));
-  if (!matches.length) $("matches").append(make("li", {}, make("p", { className: "quiet" }, "No files match")));
+    .map(path => ({ text: path, note: added.has(path) ? "new" : changed.has(path) ? "changed" : "", run: () => openFile(project, path) })));
 }
-function openFinder() {
-  $("query").value = "";
-  drawMatches();
-  if (!$("finder").open) $("finder").showModal();
+
+function showChanges() {
+  $("changes").setAttribute("aria-pressed", String($("changes").getAttribute("aria-pressed") !== "true"));
+  drawEditor();
 }
-$("query").addEventListener("input", drawMatches);
-$("query").addEventListener("keydown", event => {
-  if (event.key === "Enter") {
-    // Otherwise the same key press also activates whatever gets the focus back.
-    event.preventDefault();
-    $("matches").querySelector("button")?.click();
-  }
-  if (event.key === "ArrowDown") { event.preventDefault(); $("matches").querySelector("button")?.focus(); }
-});
-$("matches").addEventListener("keydown", event => {
-  const move = { ArrowDown: "nextElementSibling", ArrowUp: "previousElementSibling" }[event.key];
-  if (!move) return;
-  event.preventDefault();
-  (event.target.closest("li")[move]?.querySelector("button") ?? (move === "previousElementSibling" ? $("query") : event.target)).focus();
-});
-$("finder").addEventListener("click", event => { if (event.target === $("finder")) $("finder").close(); });
+
+/** What the command search offers for the workspace. */
+export const workspaceCommands = () => [
+  ...(project ? [
+    { text: "Open file", note: "Ctrl+P", run: findFile },
+    { text: "New file", run: () => { showSide("files"); newEntry(false); } },
+    { text: "New folder", run: () => { showSide("files"); newEntry(true); } },
+    { text: "Search the project", note: "Ctrl+Shift+F", run: () => showSide("search") },
+  ] : []),
+  { text: "Show the Explorer", note: "Ctrl+Shift+E", run: () => showSide("files") },
+  ...($("changes").hidden ? [] : [{ text: "Show or hide changes", run: showChanges }]),
+];
 
 function showTerminal(key) {
   if (!screens.has(key)) {
@@ -333,7 +361,11 @@ function forgetScreen(key) {
   if (visible) showTerminal("");
 }
 
-api.on("terminal", (key, text) => screens.get(key)?.terminal.write(text));
+api.on("terminal", (key, text) => {
+  screens.get(key)?.terminal.write(text);
+  // A command can make or change files, and the Explorer should show them.
+  if (key === project && !$("workspace").hidden && !$("app").hidden) refreshSoon();
+});
 api.on("terminalClosed", key => {
   const screen = screens.get(key);
   if (!screen) return;
@@ -348,7 +380,7 @@ export function setRepos(names) {
   for (const [key, item] of [...files]) if (!names.includes(item.repo)) closeFile(key);
   if (project && !names.includes(project)) {
     project = null;
-    listing = { all: [], changed: [] };
+    listing = { ...NOTHING };
     showTerminal("");
   }
   drawProjects();
@@ -370,7 +402,8 @@ export function enterWorkspace() {
 export function workspaceKey(event) {
   const key = event.key.toLowerCase();
   if (event.shiftKey && key === "f") showSide("search");
-  else if (key === "p" && !event.shiftKey && project) $("find").click();
+  else if (event.shiftKey && key === "e") showSide("files");
+  else if (key === "p" && !event.shiftKey && project) findFile();
   else if (key === "s" && !event.shiftKey) file && save(file);
   else return false;
   return true;
@@ -382,16 +415,10 @@ $("show-search").addEventListener("click", () => showSide("search"));
 $("search").addEventListener("submit", event => { event.preventDefault(); search(); });
 $("words").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 300); });
 $("exact").addEventListener("change", search);
-stepThrough($("tree"));
+setUpExplorer({ open: path => openFile(project, path), refresh: refreshFiles, rename: renameEntry, remove: removeEntry });
 stepThrough($("results"));
-$("find").addEventListener("click", async () => {
-  await refreshFiles();
-  openFinder();
-});
-$("changes").addEventListener("click", () => {
-  $("changes").setAttribute("aria-pressed", String($("changes").getAttribute("aria-pressed") !== "true"));
-  drawEditor();
-});
+$("find").addEventListener("click", findFile);
+$("changes").addEventListener("click", showChanges);
 $("tabs").addEventListener("keydown", event => {
   const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
   if (!step || event.target.getAttribute("role") !== "tab") return;
