@@ -27,6 +27,22 @@ The first time, you choose a name and a password, and get a recovery code. Keep 
 - A fix that is being written goes on while the app is locked. For that, the key stays in memory until you close the app.
 - Project folders, and the private copies that fixes are written in, are normal folders. The password does not protect them from someone who can use your computer account. Your computer's own password and drive encryption, such as BitLocker, do that.
 
+## The workspace
+
+It works like the editors you know.
+
+- **Explorer:** make, rename and delete files and folders with the buttons on top, a right click, or F2 and Delete. Deleted files go to the Recycle Bin or Trash. `M` marks a changed file and `U` one that is not in Git yet.
+- **Layout:** drag the edges of the side bar and the terminal to resize them, and double click an edge to undo that. The buttons at the top right hide them, move them to the right, or leave only the code. The app remembers the layout.
+- **Commands:** Ctrl + Shift + P finds every action by name.
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl + P | Open a file |
+| Ctrl + Shift + F | Search the project |
+| Ctrl + Shift + E | Go to the Explorer |
+| Ctrl + B | Show or hide the side bar |
+| Ctrl + J | Show or hide the terminal |
+
 ## Limits
 
 - It reads GitHub only. It cannot post, push or open a pull request.
@@ -39,6 +55,7 @@ The first time, you choose a name and a password, and get a recovery code. Keep 
 
     npm test
     npm run test:app
+    npm run test:explorer
     npm run test:fix
 
-The second and third open the real window and need the internet. The third also needs Docker, and writes a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.
+The others open the real window and need the internet. The last one also needs Docker, and writes a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.
