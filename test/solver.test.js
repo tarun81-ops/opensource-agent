@@ -107,8 +107,14 @@ test("test commands that hide failures or test old code are refused", () => {
   }
 });
 
+test("a test that fails only sometimes is run once more before anything is asked of Claude", async () => {
+  const { run, calls } = setup({ onSolve: repair, tests: [false, true, true] });
+  assert.equal((await run()).status, "fixed");
+  assert.equal(names(calls).filter(name => name === "plan").length, 1);
+});
+
 test("a remembered test plan that stopped working is made again once", async () => {
-  const { run, calls, plans } = setup({ onSolve: repair, tests: [false, true, true] });
+  const { run, calls, plans } = setup({ onSolve: repair, tests: [false, false, true, true] });
   plans["a/b"] = { ...plan, test: "old" };
   assert.equal((await run()).status, "fixed");
   assert.equal(names(calls).filter(name => name === "plan").length, 1);

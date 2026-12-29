@@ -78,7 +78,11 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
     const ready = await sandbox.prepare(image, source, plan, signal);
     if (!ready.passed) return stuck("What the project needs could not be installed, so its tests cannot run.", { output: `$ ${plan.install}\n${ready.output}` });
     log("Running the tests before the change", 0);
-    const before = await sandbox.test(image, source, plan, [], signal);
+    let before = await sandbox.test(image, source, plan, [], signal);
+    if (!before.passed) {
+      log("Running the tests once more, in case one of them only fails sometimes", 0);
+      before = await sandbox.test(image, source, plan, [], signal);
+    }
     if (before.empty) return stuck("The test command finished without running any test.", { output: `$ ${plan.test}\n${before.output}` });
     if (!before.passed) return stuck("The project's tests already fail before any change, so a fix cannot be proven.", { output: `$ ${plan.test}\n${before.output}` });
   });
