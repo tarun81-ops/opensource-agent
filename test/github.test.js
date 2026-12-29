@@ -5,7 +5,8 @@ import { GitHub, parseRepo } from "../src/main/github.js";
 const reply = (body, init) => new Response(typeof body === "string" ? body : JSON.stringify(body), init);
 
 test("repo names and GitHub links are understood", () => {
-  for (const text of ["pallets/click", " https://github.com/pallets/click ", "github.com/pallets/click.git", "https://github.com/pallets/click/issues/12"]) {
+  for (const text of ["pallets/click", " https://github.com/pallets/click ", "github.com/pallets/click.git", "https://github.com/pallets/click/issues/12",
+    "http://github.com/pallets/click", "https://www.github.com/pallets/click/", "git@github.com:pallets/click.git"]) {
     assert.equal(parseRepo(text), "pallets/click", text);
   }
 });

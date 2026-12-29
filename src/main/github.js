@@ -7,7 +7,7 @@ export function isRepo(name) {
 }
 
 export function parseRepo(text) {
-  const link = /^(?:https:\/\/)?(?:www\.)?github\.com\/([^/\s]+\/[^/\s?#]+)(?:[/?#]\S*)?$/i.exec(text.trim());
+  const link = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|git@github\.com:)([^/\s]+\/[^/\s?#]+)(?:[/?#]\S*)?$/i.exec(text.trim());
   const name = (link ? link[1] : text.trim()).replace(/\.git$/, "");
   return isRepo(name) ? name : null;
 }
