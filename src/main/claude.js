@@ -47,7 +47,7 @@ export function childEnv(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !PRIVATE.includes(key)));
 }
 
-async function runClaude(args, input, { signal, folder, minutes = 5 } = {}) {
+async function runClaude(args, input, { signal, folder, minutes = 5, watch } = {}) {
   const cwd = folder ?? await mkdtemp(join(tmpdir(), "contributions-"));
   try {
     return await new Promise((resolve, reject) => {
@@ -55,14 +55,25 @@ async function runClaude(args, input, { signal, folder, minutes = 5 } = {}) {
       const child = spawn(findProgram("claude"), args, {
         cwd, env: childEnv(), windowsHide: true, signal: signal ? AbortSignal.any([signal, limit]) : limit,
       });
-      let stdout = "";
+      let stdout = "", rest = "";
+      const take = line => {
+        let event;
+        try { event = JSON.parse(line); } catch { return; }
+        if (event?.type === "result" || !event?.type) stdout = line;
+        watch?.(event, folder);
+      };
       child.stdout.setEncoding("utf8").on("data", text => {
-        stdout += text;
-        if (stdout.length > 5_000_000) child.kill();
+        const lines = (rest + text).split("\n");
+        rest = lines.pop();
+        lines.forEach(take);
+        if (rest.length > 20_000_000) child.kill();
       });
       child.stderr.resume();
       child.stdin.on("error", () => {});
-      child.on("error", reject).on("close", () => resolve({ stdout }));
+      child.on("error", reject).on("close", () => {
+        take(rest);
+        resolve({ stdout });
+      });
       child.stdin.end(input);
     });
   } finally {
@@ -76,7 +87,7 @@ const stopWork = message => Object.assign(new Error(message), { stop: true });
 async function ask({ model, prompt, schema, input, extra = NO_TOOLS, run = runClaude, ...options }) {
   const args = [
     "-p", "--model", model, "--safe-mode", "--strict-mcp-config", ...extra,
-    "--output-format", "json", "--system-prompt", prompt, "--json-schema", JSON.stringify(schema),
+    "--output-format", "stream-json", "--verbose", "--system-prompt", prompt, "--json-schema", JSON.stringify(schema),
   ];
   let reply;
   try {

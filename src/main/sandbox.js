@@ -27,11 +27,14 @@ export const canRun = ({ image, services = [] }) => IMAGE.test(image) && service
 
 const stopWork = message => Object.assign(new Error(message), { stop: true });
 
-function docker(args, signal) {
+function docker(args, signal, print) {
   return new Promise((resolve, reject) => {
     const child = spawn(findProgram("docker"), args, { env: childEnv(), windowsHide: true, signal });
     let output = "";
-    const add = text => { output = shorten(output + text, KEPT); };
+    const add = text => {
+      output = shorten(output + text, KEPT);
+      print?.(text);
+    };
     child.stdout.setEncoding("utf8").on("data", add);
     child.stderr.setEncoding("utf8").on("data", add);
     child.on("error", reject).on("close", code => resolve({ code, output }));
@@ -40,13 +43,13 @@ function docker(args, signal) {
 
 /** Runs a project's own code in Docker. It gets a read-only copy of the project and nothing else from this computer. */
 export class Sandbox {
-  constructor(run = docker) {
-    this.run = run;
+  constructor(run = docker, print) {
+    Object.assign(this, { run, print });
   }
 
-  async #docker(args, signal) {
+  async #docker(args, signal, print) {
     try {
-      return await this.run(args, signal);
+      return await this.run(args, signal, print);
     } catch (error) {
       signal?.throwIfAborted();
       if (error.code === "ENOENT") throw stopWork("Docker is not installed. It is needed to run a project's tests safely.");
@@ -65,7 +68,7 @@ export class Sandbox {
     try {
       signal?.throwIfAborted();
       if (made.code !== 0) throw stopWork(`Docker could not start the tests. ${made.output.trim().slice(-200)}`);
-      const { code, output } = await this.#docker(["start", "--attach", container], signal ? AbortSignal.any([signal, limit]) : limit);
+      const { code, output } = await this.#docker(["start", "--attach", container], signal ? AbortSignal.any([signal, limit]) : limit, this.print);
       return { passed: code === 0, output: shorten(output), empty: output.length < KEPT && ranNothing(output) };
     } catch (error) {
       signal?.throwIfAborted();
@@ -78,6 +81,7 @@ export class Sandbox {
 
   async #pull(image, signal) {
     if ((await this.#docker(["image", "inspect", image], signal)).code === 0) return;
+    this.print?.(`Downloading ${image}. This happens only the first time.\n`);
     const { code, output } = await this.#docker(["pull", "--quiet", image], signal);
     if (code !== 0) throw stopWork(`Docker could not download ${image}. ${output.trim().slice(-200)}`);
   }
