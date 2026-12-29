@@ -10,6 +10,14 @@ export function make(tag, props = {}, ...children) {
   return element;
 }
 
+export function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
+  svg.firstChild.setAttribute("href", `#i-${name}`);
+  return svg;
+}
+
 export const button = (text, onclick, className = "outline", props = {}) => make("button", { type: "button", className, onclick, key: text, ...props }, text);
 export const tag = (text, kind = "") => make("span", { className: `tag ${kind}` }, text);
 
