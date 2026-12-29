@@ -5,7 +5,10 @@ import { findProgram } from "./programs.js";
 export const IMAGE = /^(python:3\.(9|1\d)|node:(20|22|24|26))(-slim)?$/;
 // DAC_OVERRIDE only lets the container read and replace files inside its own copy.
 const LIMITS = ["--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges", "--memory", "4g", "--cpus", "2", "--pids-limit", "512"];
+// Installing system packages changes owners and users inside the container. The tests themselves run without these.
+const FOR_INSTALL = ["CHOWN", "FOWNER", "SETUID", "SETGID"].flatMap(right => ["--cap-add", right]);
 const MINUTES = 15;
+const INSTALL_MINUTES = 30;
 const NOT_RUNNING = "Docker is not running. Start Docker, then try again.";
 const COPY = "cp -r --preserve=mode,links,timestamps /src/. /work/ && export SETUPTOOLS_SCM_PRETEND_VERSION=1.0.0";
 
@@ -42,9 +45,9 @@ export class Sandbox {
     }
   }
 
-  async #start({ name, source, image, options = [], script, values = [], keep = false, signal }) {
+  async #start({ name, source, image, options = [], script, values = [], keep = false, minutes = MINUTES, signal }) {
     const container = `${name}-run`;
-    const limit = AbortSignal.timeout(MINUTES * 60_000);
+    const limit = AbortSignal.timeout(minutes * 60_000);
     // Not interruptible: Docker would still make the container after this side had stopped waiting for it.
     const made = await this.#docker([
       "create", "--name", container, ...LIMITS, ...options, "--mount", `type=bind,src=${source},dst=/src,readonly`,
@@ -57,7 +60,7 @@ export class Sandbox {
       return { passed: code === 0, output: shorten(output) };
     } catch (error) {
       signal?.throwIfAborted();
-      if (limit.aborted) return { passed: false, output: `Stopped after ${MINUTES} minutes.` };
+      if (limit.aborted) return { passed: false, output: `Stopped after ${minutes} minutes.` };
       throw error;
     } finally {
       if (!keep || signal?.aborted) await this.#docker(["rm", "-f", container]);
@@ -73,7 +76,7 @@ export class Sandbox {
       if (code !== 0) throw stopWork(`Docker could not download ${plan.image}. ${output.trim().slice(-200)}`);
     }
     await this.#docker(["rm", "-f", `${name}-run`]);
-    const result = await this.#start({ name, source, image: plan.image, script: `${COPY} && ${plan.install}`, keep: true, signal });
+    const result = await this.#start({ name, source, image: plan.image, options: FOR_INSTALL, script: `${COPY} && ${plan.install}`, keep: true, minutes: INSTALL_MINUTES, signal });
     try {
       if (result.passed) {
         const { code, output } = await this.#docker(["commit", `${name}-run`, name]);
