@@ -318,7 +318,7 @@ ipcMain.handle("action", async (event, name, ...values) => {
 
 function openWindow() {
   window = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 900, minHeight: 560, title: "Contributions", autoHideMenuBar: true,
+    width: 1440, height: 900, minWidth: 900, minHeight: 560, title: "Contributions", autoHideMenuBar: true, icon: join(app.getAppPath(), "assets/icon.png"),
     webPreferences: { preload: join(app.getAppPath(), "src/main/preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, devTools: false },
   });
   window.webContents.on("input-event", () => { lastUsed = Date.now(); });
