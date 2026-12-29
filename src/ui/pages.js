@@ -1,0 +1,214 @@
+import { $, api, attempt, button, copy, make, onSubmit, redraw, row, sheet, tag, tell } from "./dom.js";
+import { drawReview } from "./review.js";
+
+const ASK = "Hi, I would like to work on this issue. I plan to use an AI tool (Claude Code) to help write the change, and I will review and test it myself. Is it OK if I take it?";
+const STEPS = ["Get ready", "Write the fix", "Run the tests", "Final check"];
+const SHOWN = 30;
+const REASONS = {
+  unrated: "This has not been rated yet. Check for new issues to rate it.",
+  discuss: "The maintainers or the reporter need to say more before anyone writes code.",
+  by_hand: "This project does not accept AI-written code, so the app writes no fix for it. You can write one yourself.",
+  check_ai_rule: "This project’s rule about AI is not clear. Read its guide or ask the maintainers first.",
+  skipped: "You set this issue aside.",
+  waiting: "Waiting for its turn.",
+};
+const GROUPS = [
+  ["ready", "Ready to fix", ["fixed", "solving", "waiting", "stuck", "queued", "unrated"]],
+  ["discuss", "Needs discussion", ["discuss"]],
+  ["aside", "Set aside", ["check_ai_rule", "by_hand", "skipped"]],
+];
+const LABELS = {
+  fixed: ["Fix ready", "good"], solving: ["Working", "warm"], waiting: ["Next in line", "warm"], stuck: ["No fix this time", "bad"],
+  unrated: ["Not rated"], discuss: ["Needs discussion"], by_hand: ["AI not allowed", "bad"], check_ai_rule: ["AI rule unclear", "warm"], skipped: ["Set aside"],
+};
+const NAV = { issue: "issues", review: "issues" };
+
+export let state = { repos: [], issues: [] };
+let page = "home", issueId = null, group = "ready", shown = SHOWN, openProject = () => {};
+const open = new Set();
+
+const issueById = id => state.issues.find(issue => issue.id === id);
+const label = issue => tag(...issue.status === "queued" ? (issue.ease >= 8 ? ["Easy", "good"] : issue.ease >= 4 ? ["Medium", "warm"] : ["Hard"]) : LABELS[issue.status]);
+const place = issue => `${issue.repo} #${issue.number}`;
+const count = (number, one, many) => `${number} ${number === 1 ? one : many}`;
+
+export function go(next, id = issueId) {
+  page = next;
+  issueId = id;
+  for (const section of document.querySelectorAll("#app > main > section")) section.hidden = section.id !== page;
+  for (const item of document.querySelectorAll("nav [data-page]")) {
+    if (item.dataset.page === (NAV[page] ?? page)) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+  $("app").classList.toggle("narrow", page === "workspace");
+  $("app").querySelector("main").scrollTop = 0;
+  drawPage(true);
+  $(page).querySelector("h1")?.focus();
+}
+const openIssue = issue => go(issue.status === "fixed" ? "review" : "issue", issue.id);
+
+function keptOpen(key, summary, ...content) {
+  const details = make("details", { open: open.has(key) }, make("summary", { key }, summary), ...content);
+  details.addEventListener("toggle", () => details.open ? open.add(key) : open.delete(key));
+  return details;
+}
+
+function addForm(id) {
+  const input = make("input", { id, placeholder: "owner/name or a GitHub link", autocomplete: "off", spellcheck: false, required: true });
+  const form = make("form", { className: "add" }, make("label", {}, "GitHub project ", input), make("button", { type: "submit", className: "primary" }, "Add"), make("p", { className: "error", attributes: { role: "alert" } }));
+  onSubmit(form, async () => {
+    await api.addRepo(input.value);
+    input.value = "";
+    tell("Project added. Check for new issues to see what it needs.");
+  });
+  return form;
+}
+
+function progress({ stage, text }) {
+  const list = make("ol", { className: "steps", attributes: { "aria-label": text } }, ...STEPS.map((name, index) =>
+    make("li", { className: index < stage ? "done" : index === stage ? "now" : "" }, index === stage ? `${name} (now)` : name)));
+  return list;
+}
+
+function drawHome() {
+  const of = status => state.issues.filter(issue => issue.status === status);
+  const review = of("fixed").filter(issue => !issue.fix.approved), stuck = of("stuck"), kept = of("fixed").filter(issue => issue.fix.approved);
+  const needs = review.length + stuck.length, empty = !state.repos.length;
+  const working = [...of("solving"), ...of("waiting")], next = of("queued").slice(0, 3);
+  $("home-title").textContent = empty ? "Add your first project" : needs ? count(needs, "thing needs you", "things need you") : "Nothing needs you right now";
+  $("home-lead").textContent = empty ? "The app reads its open issues and finds the ones you can fix."
+    : working.length ? "A fix is being written." : next.length ? "Choose an issue below to start on it." : "Check for new issues to find something to fix.";
+  $("home-add").hidden = !empty;
+  $("start").hidden = empty;
+  $("start").textContent = state.running ? "Pause" : "Check for new issues";
+  const part = (title, rows) => rows.length ? [title && make("h2", {}, title), sheet(...rows)] : [];
+  redraw($("home-lists"),
+    ...part("", [
+      ...review.map(issue => row({ title: issue.title, detail: `${place(issue)}. The fix is written and its tests pass.`, key: issue.id }, button("Review fix", () => openIssue(issue), "primary"))),
+      ...stuck.map(issue => row({ title: issue.title, detail: `${place(issue)}. No fix this time.`, key: issue.id }, button("See why", () => openIssue(issue)))),
+    ]),
+    ...part("Working now", working.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id },
+      button("Open", () => openIssue(issue)), state.step?.id === issue.id ? progress(state.step) : null))),
+    ...part("Approved", kept.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, button("Open", () => openIssue(issue))))),
+    ...part("Easiest next", next.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, label(issue), button("Open", () => openIssue(issue))))));
+}
+
+function drawIssues() {
+  const members = GROUPS.map(([, , statuses]) => state.issues.filter(issue => statuses.includes(issue.status)));
+  $("issues-lead").textContent = state.repos.length ? `Easiest first, from ${count(state.repos.length, "project", "projects")}.` : "Add a project to see its issues.";
+  redraw($("groups"), ...GROUPS.map(([id, name], index) => button(`${name} ${members[index].length}`, () => { group = id; shown = SHOWN; drawIssues(); }, "", { key: id, attributes: { "aria-pressed": String(id === group) } })));
+  const list = members[GROUPS.findIndex(([id]) => id === group)];
+  const ordered = group === "ready" ? list.toSorted((a, b) => Math.min(GROUPS[0][2].indexOf(a.status), 4) - Math.min(GROUPS[0][2].indexOf(b.status), 4)) : list;
+  redraw($("issue-list"),
+    ordered.length ? sheet(...ordered.slice(0, shown).map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, label(issue), button("Open", () => openIssue(issue)))))
+      : make("p", { className: "quiet empty" }, state.repos.length ? "There is nothing here. Press “Check for new issues” on the Home page." : "No issues yet."),
+    ordered.length > shown && button(`Show ${Math.min(SHOWN, ordered.length - shown)} more`, () => { shown += SHOWN; drawIssues(); }, "outline", { key: "more" }));
+  redraw($("projects"), state.repos.length ? sheet(...state.repos.map(({ name, note }) => row({ title: name, detail: note || count(state.issues.filter(issue => issue.repo === name).length, "issue", "issues"), key: name },
+    button("Open in workspace", () => openProject(name)),
+    button("Remove", () => attempt(() => api.removeRepo(name)), "plain", { title: "Removes it from this list. Its folder stays on your computer." }))))
+    : make("p", { className: "quiet empty" }, "No projects yet."));
+}
+
+function drawIssue() {
+  const issue = issueById(issueId);
+  if (!issue) return go("issues");
+  const { id, status, repo, fix } = issue;
+  const view = button("View on GitHub", () => attempt(() => api.viewIssue(id)));
+  const parts = [];
+  if (status === "queued" || status === "stuck") parts.push(
+    make("h2", {}, "Ask first"),
+    make("div", { className: "sheet pad" }, make("p", {}, ASK),
+      make("div", { className: "actions" }, button("Copy comment", event => attempt(() => copy(event.target, ASK))), view)),
+    make("h2", {}, "When a maintainer agrees"),
+    make("div", { className: "actions" }, button(status === "stuck" ? "Try again" : "Write the fix", () => attempt(() => api.fixIssue(id)), "primary")),
+    make("p", { className: "quiet" }, "Also fine if the project says there is no need to ask."));
+  if (state.step?.id === id) parts.push(make("div", { className: "sheet pad" }, progress(state.step)));
+  redraw($("issue"),
+    button("Back to issues", () => go("issues"), "link"),
+    make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, issue.title), make("p", { className: "lead" }, place(issue))), label(issue)),
+    make("p", { className: "say" }, status === "solving" ? state.step?.text ?? "Starting" : fix?.problem ?? (status === "queued" ? issue.reason : REASONS[status]) ?? ""),
+    fix?.output && keptOpen(`output ${id}`, "What the tests printed", make("pre", { tabIndex: 0 }, fix.output)),
+    ...parts,
+    make("h2", {}, "Report"),
+    make("div", { className: "sheet pad report" }, issue.body || "No description"),
+    issue.guide && make("p", { className: "quiet" }, `The project’s rules for contributors are in ${issue.guide}.`),
+    make("div", { className: "actions" }, status === "queued" || status === "stuck" ? null : view,
+      button("Open project", () => openProject(repo)),
+      ["solving", "waiting"].includes(status) ? button("Pause", () => attempt(() => api.pause()))
+        : button(status === "skipped" ? "Bring back" : "Set aside", () => attempt(() => api.setSkipped(id, status !== "skipped")))));
+}
+
+function drawSettings(fresh) {
+  if (!state.settings) return;
+  $("lock-after").value = String(state.settings.lockAfter);
+  $("lock-sleep").checked = state.settings.lockOnSleep;
+  if (fresh) attempt(async () => {
+    const found = await api.toolStatus();
+    const need = (name, what, ok, missing) => row({ title: name, detail: what }, ok ? tag("Ready", "good") : tag(missing, "bad"));
+    $("tools").replaceChildren(
+      need("Git", "Downloads projects", found.git, "Not found"),
+      need("Claude Code", "Rates issues and writes fixes with your own login", found.claude, "Not found"),
+      need("Docker", "Runs each project’s tests safely", found.docker, "Not running"));
+  });
+}
+
+function drawPage(fresh = false) {
+  if (page === "home") drawHome();
+  if (page === "issues") drawIssues();
+  if (page === "settings") drawSettings(fresh);
+  if (page === "issue") {
+    if (issueById(issueId)?.status === "fixed") return go("review");
+    drawIssue();
+  }
+  if (page === "review") {
+    const issue = issueById(issueId);
+    if (issue?.status !== "fixed") return go(issue ? "issue" : "issues");
+    drawReview(issue, fresh, { go, openProject });
+  }
+}
+
+export function draw(next) {
+  state = next;
+  tell(state.message, state.failed);
+  drawPage();
+}
+
+export function setUpPages(actions) {
+  openProject = actions.openProject;
+  for (const item of document.querySelectorAll("nav [data-page]")) item.addEventListener("click", () => go(item.dataset.page));
+  $("home-add").append(addForm("first-repo"));
+  $("issues-add").append(addForm("repo"));
+  $("show-add").addEventListener("click", () => {
+    $("issues-add").hidden = !$("issues-add").hidden;
+    $("show-add").setAttribute("aria-expanded", String(!$("issues-add").hidden));
+    if (!$("issues-add").hidden) $("repo").focus();
+  });
+  $("start").addEventListener("click", () => attempt(() => state.running ? api.pause() : api.start()));
+  $("lock-after").addEventListener("change", () => attempt(() => api.setSetting("lockAfter", Number($("lock-after").value))));
+  $("lock-sleep").addEventListener("change", () => attempt(() => api.setSetting("lockOnSleep", $("lock-sleep").checked)));
+
+  const openDialog = dialog => {
+    dialog.querySelector("form").reset();
+    dialog.querySelector(".error").textContent = "";
+    dialog.showModal();
+  };
+  for (const close of document.querySelectorAll("[data-close]")) close.addEventListener("click", () => close.closest("dialog").close());
+  for (const id of ["password-dialog", "code-dialog"]) $(id).addEventListener("close", () => {
+    $(id).querySelector("form").reset();
+    $("fresh-code").textContent = "";
+    $("fresh-code").hidden = true;
+  });
+  $("change-password").addEventListener("click", () => openDialog($("password-dialog")));
+  $("new-code").addEventListener("click", () => openDialog($("code-dialog")));
+  onSubmit($("password-dialog").querySelector("form"), async () => {
+    if ($("next").value !== $("next-again").value) throw new Error("The two passwords are not the same");
+    await api.changePassword($("old").value, $("next").value);
+    $("password-dialog").close();
+    tell("Your password was changed");
+  });
+  onSubmit($("code-dialog").querySelector("form"), async () => {
+    $("fresh-code").textContent = await api.newCode($("code-password").value);
+    $("fresh-code").hidden = false;
+    $("code-password").value = "";
+  });
+}
