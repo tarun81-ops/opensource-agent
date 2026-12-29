@@ -8,6 +8,7 @@ import { findProgram } from "./programs.js";
 
 const run = promisify(execFile);
 const MAX_FILE = 2_000_000;
+const MAX_MATCHES = 500;
 
 // No hooks: the person's own global hooks are not meant for these copies.
 export async function git(cwd, ...args) {
@@ -63,6 +64,27 @@ export class Workspace {
       git(folder, "ls-files", "-z", "--others", "--exclude-standard"),
     ]);
     return { all: names(all).slice(0, 50_000), changed: [...names(edited), ...names(added)] };
+  }
+
+  /** Git does the searching, so ignored files stay out and no AI is needed. */
+  async search(repo, words, exactCase = false) {
+    if (typeof words !== "string" || words.length > 500 || /[\r\n\0]/.test(words)) throw new Error("Search for one line of text");
+    if (!words.trim()) return { matches: [], more: false };
+    const found = await git(this.folder(repo), "grep", "-nzIF", "--column", "--untracked", "--no-color", ...(exactCase ? [] : ["-i"]), "-e", words)
+      .catch(error => {
+        if (error.code === 1) return "";
+        if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error("Too much was found. Search for something longer");
+        throw error;
+      });
+    const lines = found.split("\n").slice(0, -1);
+    const matches = lines.slice(0, MAX_MATCHES).map(row => {
+      const [path, line, bytes, ...rest] = row.split("\0");
+      const text = rest.join("\0");
+      const at = Buffer.from(text).subarray(0, bytes - 1).toString().length;
+      const start = at > 100 ? at - 40 : 0;
+      return { path, line: Number(line), column: at + 1, text: text.slice(start, start + 300).trim() };
+    });
+    return { matches, more: lines.length > MAX_MATCHES };
   }
 
   async #locate(repo, path) {

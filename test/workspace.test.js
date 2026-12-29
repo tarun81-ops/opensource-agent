@@ -71,3 +71,29 @@ test("a change made elsewhere is not overwritten", async () => {
   await assert.rejects(workspace.save("a/b", "src/a.py", "mine\n", "print(1)\n"), /changed outside the editor/);
   assert.equal(readFileSync(join(folder, "src", "a.py"), "utf8"), "from the terminal\n");
 });
+
+test("search finds plain text in every file, new ones included", async () => {
+  const { workspace } = project();
+  await workspace.open("a/b");
+  writeFileSync(join(workspace.folder("a/b"), "new file.py"), "x = 1\nPrint(2) # (a.b)\n");
+  assert.deepEqual((await workspace.search("a/b", "print(")).matches, [
+    { path: "new file.py", line: 2, column: 1, text: "Print(2) # (a.b)" },
+    { path: "src/a.py", line: 1, column: 1, text: "print(1)" },
+  ]);
+  assert.deepEqual((await workspace.search("a/b", "print(", true)).matches.map(match => match.path), ["src/a.py"]);
+  assert.deepEqual((await workspace.search("a/b", "(axb)")).matches, []);
+  assert.deepEqual((await workspace.search("a/b", "--open-files-in-pager=touch x")).matches, []);
+});
+
+test("search cuts long lists and long lines, and refuses odd input", async () => {
+  const { workspace } = project();
+  await workspace.open("a/b");
+  writeFileSync(join(workspace.folder("a/b"), "many.txt"), `${"-".repeat(5000)}word\n${"word\n".repeat(900)}`);
+  const { matches, more } = await workspace.search("a/b", "word");
+  assert.equal(matches.length, 500);
+  assert.equal(more, true);
+  assert.ok(matches[0].text.length <= 300 && matches[0].text.includes("word"));
+  assert.deepEqual((await workspace.search("a/b", "  ")).matches, []);
+  await assert.rejects(workspace.search("a/b", "a\nb"), /one line/);
+  await assert.rejects(workspace.search("a/b", 5), /one line/);
+});
