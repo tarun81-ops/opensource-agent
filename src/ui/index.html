@@ -7,39 +7,184 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<header>
-  <h1>Contributions</h1>
-  <p id="message" role="status"></p>
-  <button id="start" class="primary">Start</button>
-</header>
-<nav aria-label="Repos">
-  <h2>Repos</h2>
-  <div id="repos"></div>
-  <form id="add">
-    <input id="repo" aria-label="Add repo" placeholder="Add repo: owner/name or link" autocomplete="off" spellcheck="false">
-    <p id="add-error" class="error" role="alert"></p>
-  </form>
-</nav>
-<main>
-  <div id="bar">
-    <div id="tabs" role="tablist" aria-label="Open files"></div>
-    <button id="changes" aria-pressed="false" hidden>Show changes</button>
-    <button id="find" hidden>Open file</button>
+<svg hidden>
+  <defs fill="none">
+    <symbol id="i-logo" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8M18 16v-6a4 4 0 0 0-4-4h-3"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+    <symbol id="i-issues" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.5"/></symbol>
+    <symbol id="i-workspace" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.5"/><circle cx="8" cy="16" r="2.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  </defs>
+</svg>
+
+<div id="gate" hidden>
+  <div class="art" aria-hidden="true">
+    <svg viewBox="0 0 400 640" preserveAspectRatio="xMidYMid slice">
+      <path class="trunk" d="M120 -400V1040"/><path class="branch" d="M120 470C120 400 270 420 270 340V290C270 210 120 230 120 150"/>
+      <g class="trunk"><circle cx="120" cy="560" r="12"/><circle cx="120" cy="470" r="12"/><circle cx="120" cy="60" r="12"/></g>
+      <g class="branch"><circle class="full" cx="120" cy="150" r="15"/><circle cx="270" cy="340" r="12"/><circle cx="270" cy="285" r="12"/></g>
+    </svg>
   </div>
-  <div id="editor">
-    <p id="hint"></p>
-    <div id="code" hidden></div>
-    <div id="diff" hidden></div>
-  </div>
-  <section id="terminal" aria-label="Terminal">
-    <h2>Terminal <span id="where"></span></h2>
-    <div id="screens"></div>
-  </section>
-</main>
-<aside id="issue" aria-label="Issue"></aside>
+  <main>
+    <p class="brand"><svg><use href="#i-logo"/></svg>Contributions</p>
+    <form id="register" hidden>
+      <h1>Create your account</h1>
+      <p class="lead">It is saved only on this computer. Your password itself is never stored.</p>
+      <label>Your name <input id="new-name" autocomplete="name" required maxlength="60"></label>
+      <label>Password <input id="new-password" type="password" autocomplete="new-password" required aria-describedby="password-hint"></label>
+      <p id="password-hint" class="quiet">At least 12 characters. A short sentence works well.</p>
+      <label>Password again <input id="new-password-again" type="password" autocomplete="new-password" required></label>
+      <p class="error" role="alert"></p>
+      <button type="submit" class="primary">Create account</button>
+    </form>
+    <form id="code" hidden>
+      <h1>Save your recovery code</h1>
+      <p class="lead">If you forget your password, this code is the only way back in. Write it down or keep it in a password manager.</p>
+      <output id="the-code" class="code"></output>
+      <button type="button" id="copy-code" class="outline">Copy code</button>
+      <label class="tick"><input type="checkbox" id="saved"> I have saved it somewhere safe</label>
+      <p class="error" role="alert"></p>
+      <button type="submit" id="continue" class="primary" disabled>Open the app</button>
+    </form>
+    <form id="sign-in" hidden>
+      <h1 id="hello">Welcome back</h1>
+      <p class="lead">The app is locked. A fix already in progress keeps going.</p>
+      <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+      <p class="error" role="alert"></p>
+      <button type="submit" class="primary">Unlock</button>
+      <button type="button" id="forgot" class="link">Forgot your password?</button>
+    </form>
+    <form id="recover" hidden>
+      <h1>Use your recovery code</h1>
+      <p class="lead">Then choose a new password. Your issues and settings stay as they are.</p>
+      <label>Recovery code <input id="recovery-code" autocomplete="off" spellcheck="false" required></label>
+      <label>New password <input id="reset-password" type="password" autocomplete="new-password" required></label>
+      <label>New password again <input id="reset-password-again" type="password" autocomplete="new-password" required></label>
+      <p class="error" role="alert"></p>
+      <button type="submit" class="primary">Set new password</button>
+      <button type="button" id="back" class="link">Back to sign in</button>
+      <div class="last">
+        <p class="quiet">Lost the code too? You can start again. That clears what this app saved, including fixes, but not your project folders.</p>
+        <button type="button" id="again" class="outline">Start again</button>
+      </div>
+    </form>
+  </main>
+</div>
+
+<div id="app" hidden>
+  <nav aria-label="Main">
+    <p class="brand"><svg aria-hidden="true"><use href="#i-logo"/></svg><span>Contributions</span></p>
+    <button data-page="home" title="Home"><svg aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
+    <button data-page="issues" title="Issues"><svg aria-hidden="true"><use href="#i-issues"/></svg><span>Issues</span></button>
+    <button data-page="workspace" title="Workspace"><svg aria-hidden="true"><use href="#i-workspace"/></svg><span>Workspace</span></button>
+    <span class="gap"></span>
+    <button data-page="settings" title="Settings"><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
+    <button id="lock" title="Lock (Ctrl + L)"><svg aria-hidden="true"><use href="#i-lock"/></svg><span>Lock</span></button>
+  </nav>
+
+  <main>
+    <section id="home" class="page">
+      <header><div><h1 id="home-title" tabindex="-1"></h1><p id="home-lead" class="lead"></p></div><button id="start" class="outline"></button></header>
+      <div id="home-add"></div>
+      <div id="home-lists"></div>
+    </section>
+
+    <section id="issues" class="page" hidden>
+      <header><div><h1 tabindex="-1">Issues</h1><p id="issues-lead" class="lead"></p></div><button id="show-add" class="outline" aria-expanded="false">Add project</button></header>
+      <div id="issues-add" hidden></div>
+      <div id="groups" class="choices" role="group" aria-label="Kinds of issues"></div>
+      <div id="issue-list"></div>
+      <h2>Projects</h2>
+      <div id="projects"></div>
+    </section>
+
+    <section id="issue" class="page" hidden></section>
+    <section id="review" class="page" hidden></section>
+
+    <section id="workspace" hidden>
+      <header>
+        <h1 class="unseen" tabindex="-1">Workspace</h1>
+        <label class="unseen" for="project">Project</label>
+        <select id="project"></select>
+        <span id="download" class="quiet" role="status"></span>
+        <span class="gap"></span>
+        <button id="find" class="outline" hidden title="Ctrl + P">Open file</button>
+      </header>
+      <div id="side">
+        <div class="choices" role="group" aria-label="Side panel">
+          <button id="show-files" aria-pressed="true">Files</button>
+          <button id="show-search" aria-pressed="false" title="Ctrl + Shift + F">Search</button>
+        </div>
+        <div id="tree"></div>
+        <form id="search" hidden role="search">
+          <label>Search the project <input id="words" type="search" autocomplete="off" spellcheck="false" maxlength="500"></label>
+          <label class="tick"><input type="checkbox" id="exact"> Match capital letters</label>
+          <p id="found" class="quiet" role="status"></p>
+          <div id="results"></div>
+        </form>
+      </div>
+      <div id="desk">
+        <div id="bar">
+          <div id="tabs" role="tablist" aria-label="Open files"></div>
+          <button id="changes" aria-pressed="false" hidden>Show changes</button>
+        </div>
+        <div id="editor">
+          <p id="hint"></p>
+          <div id="code-view" hidden></div>
+          <div id="diff" hidden></div>
+        </div>
+        <section id="terminal" aria-label="Terminal">
+          <h2>Terminal <span id="where"></span></h2>
+          <div id="screens"></div>
+        </section>
+      </div>
+    </section>
+
+    <section id="settings" class="page" hidden>
+      <header><h1 tabindex="-1">Settings</h1></header>
+      <h2>Security</h2>
+      <ul class="sheet">
+        <li><div class="words"><strong>Password</strong><span class="quiet">Asked for when the app opens and after it locks</span></div><button id="change-password" class="outline">Change</button></li>
+        <li><div class="words"><strong id="after-label">Lock after</strong><span class="quiet">When you have not used the app for this long</span></div>
+          <select id="lock-after" aria-labelledby="after-label"><option value="10">10 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></li>
+        <li><div class="words"><strong id="sleep-label">Lock when the computer sleeps or locks</strong></div><input type="checkbox" role="switch" id="lock-sleep" aria-labelledby="sleep-label"></li>
+        <li><div class="words"><strong>Recovery code</strong><span class="quiet">Making a new code cancels the old one</span></div><button id="new-code" class="outline">Make new code</button></li>
+      </ul>
+      <h2>What your password protects</h2>
+      <div class="sheet pair">
+        <div><h3>Protected</h3><ul><li>Opening this app</li><li>Editing files and approving fixes in this app</li><li>Your projects list, issues and settings, which are encrypted</li></ul></div>
+        <div><h3>Not protected</h3><ul class="not"><li>Project folders and fixes opened outside this app. Your computer’s own password, and drive encryption such as BitLocker, protect those.</li></ul></div>
+      </div>
+      <h2>What the app needs</h2>
+      <ul id="tools" class="sheet"></ul>
+    </section>
+    <p id="message" role="status"></p>
+  </main>
+</div>
+
 <dialog id="finder" aria-label="Open file">
   <input id="query" aria-label="File name" placeholder="File name" autocomplete="off" spellcheck="false">
   <ul id="matches"></ul>
+</dialog>
+<dialog id="password-dialog" aria-labelledby="password-title">
+  <form>
+    <h2 id="password-title">Change your password</h2>
+    <label>Current password <input id="old" type="password" autocomplete="current-password" required></label>
+    <label>New password <input id="next" type="password" autocomplete="new-password" required></label>
+    <label>New password again <input id="next-again" type="password" autocomplete="new-password" required></label>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button type="submit" class="primary">Change password</button><button type="button" class="outline" data-close>Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="code-dialog" aria-labelledby="code-title">
+  <form>
+    <h2 id="code-title">Make a new recovery code</h2>
+    <label>Password <input id="code-password" type="password" autocomplete="current-password" required></label>
+    <output id="fresh-code" class="code" hidden></output>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button type="submit" class="primary">Make new code</button><button type="button" class="outline" data-close>Close</button></div>
+  </form>
 </dialog>
 </body>
 </html>
