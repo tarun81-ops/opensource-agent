@@ -1,13 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { shorten } from "./sandbox.js";
+import { IMAGE, shorten } from "./sandbox.js";
+import { findPart, setupFiles } from "./parts.js";
 
 const RETRIES = 2;
-const PLAN_FILES = [
-  "pyproject.toml", "setup.cfg", "tox.ini", "noxfile.py", "requirements-dev.txt", "requirements/tests.txt", "package.json", "Makefile",
-  "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock",
-  ".github/workflows/test.yml", ".github/workflows/tests.yml", ".github/workflows/tests.yaml", ".github/workflows/ci.yml",
-];
+const PLAN_RETRIES = 2;
 const KEYS = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{36}|\bgithub_pat_\w{40}|\bAKIA[A-Z0-9]{16}\b|\bsk-ant-[\w-]{20}|\bxox[abp]-[\w-]{20}/;
 const AUTOMATION = /^(\.github\/(workflows|actions)\/|\.gitlab-ci|\.circleci\/|\.husky\/|\.pre-commit-config|\.git(modules|attributes)$)/;
 const TEST_SETUP = /(^|\/)(conftest\.py|pytest\.ini|tox\.ini|noxfile\.py|setup\.cfg|pyproject\.toml|package\.json|Makefile|(jest|vitest|vite|playwright|karma|babel)\.config\.\w+|\.mocharc\.\w+)$/;
@@ -52,15 +49,6 @@ export function isSound({ install, test }) {
   return Boolean(test.trim()) && !hides(test) && !oldCode;
 }
 
-async function planFiles(copies, repo, guide) {
-  const files = {};
-  for (const path of [...PLAN_FILES, guide].filter(Boolean)) {
-    const file = await copies.read(repo, path).catch(() => null);
-    if (file) files[path] = file.text.slice(0, /lock/.test(path) ? 100 : 6000);
-  }
-  return files;
-}
-
 async function withExport(copies, repo, use) {
   const source = await copies.export(repo);
   try {
@@ -69,6 +57,9 @@ async function withExport(copies, repo, use) {
     await rm(source, { recursive: true, force: true });
   }
 }
+
+const planName = (repo, part) => part ? `${repo}/${part}` : repo;
+const inPart = (part, plan) => part ? { ...plan, install: `cd "${part}" && ${plan.install || "true"}`, test: `cd "${part}" && ${plan.test}` } : plan;
 
 const branchOf = issue => `fix/issue-${issue.number}`;
 
@@ -83,31 +74,40 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
   const baseline = plan => inCopy(async source => {
     log("Installing what the tests need", 0);
     const ready = await sandbox.prepare(image, source, plan, signal);
-    if (!ready.passed) return stuck("What the project needs could not be installed, so its tests cannot run.", { output: ready.output });
+    if (!ready.passed) return stuck("What the project needs could not be installed, so its tests cannot run.", { output: `$ ${plan.install}\n${ready.output}` });
     log("Running the tests before the change", 0);
     const before = await sandbox.test(image, source, plan, [], signal);
-    if (!before.passed) return stuck("The project's tests already fail before any change, so a fix cannot be proven.", { output: before.output });
+    if (!before.passed) return stuck("The project's tests already fail before any change, so a fix cannot be proven.", { output: `$ ${plan.test}\n${before.output}` });
   });
   try {
-    let plan, failed;
-    for (const remembered of plans[repo] ? [plans[repo], null] : [null]) {
-      plan = remembered;
-      if (!plan) {
-        log("Finding out how the project is tested", 0);
-        plan = await claude.plan(await planFiles(copies, repo, issue.guide));
-        if (!plan.possible) return stuck(`The project's tests cannot run here. ${plan.reason ?? ""}`.trim());
-        if (!isSound(plan)) return stuck("Claude did not find a reliable way to run this project's tests.", { output: `${plan.install}\n${plan.test}` });
+    const found = (await copies.places(repo, searchWords(issue))).split("\n");
+    const tracked = await copies.tracked(repo);
+    const part = findPart(tracked, issue, found);
+    const name = planName(repo, part);
+    let plan = plans[name], failed = plan && await baseline(plan);
+    if (!plan || failed) {
+      delete plans[name];
+      const setup = await setupFiles(copies, repo, tracked, part, issue.guide);
+      const tries = [];
+      for (let attempt = 0; attempt <= PLAN_RETRIES; attempt++) {
+        log(attempt ? `Correcting how the project is installed and tested, try ${attempt} of ${PLAN_RETRIES}` : "Finding out how the project is tested", 0);
+        const answer = await claude.plan({ folder: part || ".", files: setup, tries: [...tries] });
+        if (!answer.possible) return stuck(`The project's tests cannot run here. ${answer.reason ?? ""}`.trim(), failed ? { output: failed.fix.output } : {});
+        plan = inPart(part, answer);
+        if (!IMAGE.test(plan.image)) failed = stuck("This kind of project cannot be tested here yet.", { output: `${plan.image} is not one of the allowed images.` });
+        else if (!isSound(plan)) failed = stuck("Claude did not find a reliable way to run this project's tests.", { output: `$ ${plan.install}\n$ ${plan.test}\nThe test command could hide a failure, or tests an installed copy of the old code.` });
+        else failed = await baseline(plan);
+        if (!failed) break;
+        tries.push({ image: answer.image, install: answer.install, test: answer.test, problem: failed.fix.problem, output: shorten(failed.fix.output, 4000) });
+        await sandbox.remove(image).catch(() => {});
       }
-      failed = await baseline(plan);
-      if (!failed) break;
-      delete plans[repo];
     }
     if (failed) return failed;
-    plans[repo] = plan;
+    plans[name] = plan;
 
     const { model, requests } = effort(issue);
     const session = randomUUID();
-    const places = shorten((await copies.places(repo, searchWords(issue))).split("\n").slice(0, 40).map(line => line.slice(0, 200)).join("\n"));
+    const places = shorten(found.slice(0, 40).map(line => line.slice(0, 200)).join("\n"));
     const guide = issue.guide ? (await copies.read(repo, issue.guide).catch(() => ({ text: "" }))).text.slice(0, 6000) : "";
     let problems = "", reason = "";
     for (let attempt = 0; attempt <= RETRIES; attempt++) {
@@ -118,6 +118,9 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
 
       let found = problemsIn(change);
       reason = found.join(" ");
+      if (!found.length && part && !change.files.some(file => file.startsWith(`${part}/`))) {
+        return stuck(`The fix belongs outside ${part}, but that is where the tests ran, so it is not proven.`, { cause: answer.cause });
+      }
       if (!found.length) {
         log("Running the project's tests", 2);
         const after = await inCopy(source => sandbox.test(image, source, plan, change.removed, signal));
@@ -131,7 +134,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
         const review = await claude.review({ issue, change: change.diff, guide });
         if (review.ok) {
           const saved = await copies.keep(repo, review.title || issue.title);
-          return { status: "fixed", fix: { ...saved, files: change.files, cause: answer.cause, summary: answer.summary, tests: plan.test, title: review.title, text: review.text } };
+          return { status: "fixed", fix: { ...saved, part, files: change.files, cause: answer.cause, summary: answer.summary, tests: plan.test, title: review.title, text: review.text } };
         }
         found = review.problems.length ? review.problems : ["The final check was not satisfied."];
         reason = found.join(" ");
@@ -152,7 +155,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
 export async function recheck({ issue, copies, sandbox, claude, plans, log, signal }) {
   const { repo, fix, keep } = issue;
   const image = `contributions-${randomUUID()}`;
-  const plan = plans[repo];
+  const plan = plans[planName(repo, fix.part)];
   const unchanged = note => ({ status: "fixed", keep: undefined, fix: { ...fix, note } });
   if (!plan) return unchanged("The way to run this project's tests is no longer known, so the parts could not be checked on their own.");
   let done = false;

@@ -12,7 +12,7 @@ const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "u
 const issue = { id: "a/b#7", repo: "a/b", number: 7, title: "add() subtracts", body: "`add` in `calc.py` returns the wrong sum", ease: 9, guide: null };
 const plan = { possible: true, image: "python:3.13-slim", install: "true", test: "python -m unittest" };
 
-function setup({ onSolve, tests = [true, true], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra } = {}) {
+function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra } = {}) {
   const root = mkdtempSync(join(tmpdir(), "solver-"));
   const source = join(root, "source");
   mkdirSync(source);
@@ -24,7 +24,7 @@ function setup({ onSolve, tests = [true, true], reviews = [{ ok: true, problems:
   const copies = new Copies(join(root, "copies"), () => source);
   const calls = [];
   const sandbox = {
-    prepare: async () => ({ passed: true, output: "" }),
+    prepare: async () => ({ passed: installs.length ? installs.shift() : true, output: "No matching distribution" }),
     test: async (_, source, ___, removed) => { calls.push(["test", removed, readdirSync(source)]); return { passed: tests.shift(), output: "FAILED test_add" }; },
     remove: async () => calls.push(["remove"]),
   };
@@ -115,6 +115,46 @@ test("a remembered test plan that stopped working is made again once", async () 
   assert.equal(plans["a/b"].test, plan.test);
 });
 
+test("an install that fails goes back to Claude with the error, twice at most", async () => {
+  const good = setup({ onSolve: repair, installs: [false, false, true] });
+  assert.equal((await good.run()).status, "fixed");
+  const asked = good.calls.filter(([name]) => name === "plan").map(([, request]) => request);
+  assert.deepEqual(asked.map(({ tries }) => tries.length), [0, 1, 2]);
+  assert.match(asked[2].tries[1].output, /No matching distribution/);
+  const bad = setup({ installs: [false, false, false, false] });
+  const { status, fix } = await bad.run();
+  assert.equal(status, "stuck");
+  assert.match(fix.problem, /could not be installed/);
+  assert.match(fix.output, /^\$ true\nNo matching/);
+  assert.equal(names(bad.calls).filter(name => name === "plan").length, 3);
+  assert.deepEqual(bad.plans, {});
+});
+
+const twoProjects = source => {
+  for (const folder of ["apps/web-api", "apps/python-sdk"]) mkdirSync(join(source, folder), { recursive: true });
+  writeFileSync(join(source, "apps/web-api/package.json"), "{}");
+  writeFileSync(join(source, "apps/python-sdk/pyproject.toml"), "[project]");
+  writeFileSync(join(source, "apps/python-sdk/calc.py"), "def add(a, b):\n    return a - b\n");
+};
+
+test("in a repo with several projects, the one the issue is about is installed and tested", async () => {
+  const { run, calls, plans } = setup({ extra: twoProjects, onSolve: folder => repair(join(folder, "apps/python-sdk")) });
+  const { status, fix } = await run();
+  assert.equal(status, "fixed");
+  const [, request] = calls.find(([name]) => name === "plan");
+  assert.equal(request.folder, "apps/python-sdk");
+  assert.deepEqual(Object.keys(request.files), ["apps/python-sdk/pyproject.toml"]);
+  assert.equal(fix.tests, 'cd "apps/python-sdk" && python -m unittest');
+  assert.deepEqual(Object.keys(plans), ["a/b/apps/python-sdk"]);
+});
+
+test("a fix outside the part that was tested is not called proven", async () => {
+  const { run } = setup({ extra: twoProjects, onSolve: repair });
+  const { status, fix } = await run();
+  assert.equal(status, "stuck");
+  assert.match(fix.problem, /not proven/);
+});
+
 test("a renamed main branch is followed", async () => {
   const { copies, root } = setup();
   await copies.start("a/b", "fix/issue-1");
@@ -167,6 +207,7 @@ test("project code runs without internet, extra rights or a writable copy", asyn
   }
   assert.ok(!runs[0].includes("--network none"));
   assert.match(runs[1], /--network none/);
+  assert.ok(!/SETUID|CHOWN/.test(runs[1]));
   assert.ok(calls.find(args => args.includes("old file.py")));
   await assert.rejects(sandbox.prepare("a", "/copy", { ...plan, image: "evil/image" }), /cannot be tested/);
 });

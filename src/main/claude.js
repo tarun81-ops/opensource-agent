@@ -115,19 +115,22 @@ export async function rate(issues, { model = "haiku", signal, run } = {}) {
 }
 
 const PLAN_PROMPT = [
-  "You say how to run a project's own unit tests in a fresh Linux container. You are given some of its files.",
+  "You say how to run a project's own unit tests in a fresh Linux container. You are given a folder of the project and the files that say how it is set up.",
   "image is one of python:3.9 to python:3.14 or node:20, node:22, node:24, node:26, optionally with -slim. Avoid -slim when something must be compiled or git is needed.",
   "install is one shell command line that installs the project and its test tools, with internet. test is one shell command line that runs the unit tests, without internet, and fails when a test fails.",
   "The source changes between install and test, so install Python projects in editable mode, and put any build step that the tests depend on in test.",
+  "The project's automation files show steps that work for the maintainers. Follow them where they are given, including the exact versions, but leave out checks that are not tests.",
+  "Nothing but the image's own tools is there at first. Install anything else in install, such as pnpm with npm install -g and system packages with apt-get update && apt-get install -y. What is put outside the project folder, such as in /usr/local, stays for test, but variables do not.",
   "Join commands only with &&. Never hide a failure.",
-  "Both run in the project folder as root, without git history. Skip tests that need the internet or other services.",
-  "possible is false when the tests need a database, another service, an account, another language or another system. Then give a short plain-English reason and leave the commands empty.",
+  "Both start in the given folder as root, with the whole project around it and without git history. Skip tests that need the internet or other services.",
+  "possible is false when no useful unit tests can run without a database, another service, an account or another system, or when the folder is not a Python or Node project. Then give a short plain-English reason and leave the commands empty.",
+  "earlier_tries holds commands that failed and what they printed. Find the cause and correct it, not only the symptom. Leave out only tests that need the internet or another service, never a test that fails for another reason.",
   UNTRUSTED,
 ].join(" ");
 const PLAN = object({ possible: flag, reason: text, image: text, install: text, test: text });
 
-export function plan(files, options) {
-  return ask({ ...options, model: "haiku", prompt: PLAN_PROMPT, schema: PLAN, input: JSON.stringify(files) });
+export function plan({ folder, files, tries = [] }, options) {
+  return ask({ ...options, model: tries.length ? "sonnet" : "haiku", prompt: PLAN_PROMPT, schema: PLAN, input: JSON.stringify({ folder, files, earlier_tries: tries }) });
 }
 
 const FIX_PROMPT = [
