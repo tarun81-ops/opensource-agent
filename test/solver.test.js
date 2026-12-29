@@ -1,0 +1,182 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Copies } from "../src/main/copies.js";
+import { Sandbox, shorten } from "../src/main/sandbox.js";
+import { effort, isSound, problemsIn, searchWords, solve } from "../src/main/solver.js";
+
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
+const issue = { id: "a/b#7", repo: "a/b", number: 7, title: "add() subtracts", body: "`add` in `calc.py` returns the wrong sum", ease: 9, guide: null };
+const plan = { possible: true, image: "python:3.13-slim", install: "true", test: "python -m unittest" };
+
+function setup({ onSolve, tests = [true, true], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "solver-"));
+  const source = join(root, "source");
+  mkdirSync(source);
+  writeFileSync(join(source, "calc.py"), "def add(a, b):\n    return a - b\n");
+  extra?.(source);
+  git(source, "init", "-q");
+  git(source, "add", "-A");
+  git(source, "commit", "-qm", "start");
+  const copies = new Copies(join(root, "copies"), () => source);
+  const calls = [];
+  const sandbox = {
+    prepare: async () => ({ passed: true, output: "" }),
+    test: async (_, source, ___, removed) => { calls.push(["test", removed, readdirSync(source)]); return { passed: tests.shift(), output: "FAILED test_add" }; },
+    remove: async () => calls.push(["remove"]),
+  };
+  const claude = {
+    plan: async files => { calls.push(["plan", files]); return plan; },
+    fix: async request => { calls.push(["fix", request]); await onSolve?.(request.folder, calls.filter(([name]) => name === "fix").length); return { solved: true, cause: "wrong sign", summary: "Adds" }; },
+    review: async request => { calls.push(["review", request]); return reviews.shift(); },
+  };
+  const plans = {};
+  return { root, copies, calls, plans, run: () => solve({ issue, copies, sandbox, claude, plans, log: () => {} }) };
+}
+const repair = folder => writeFileSync(join(folder, "calc.py"), "def add(a, b):\n    return a + b\n");
+const names = calls => calls.map(([name]) => name);
+
+test("a fix is offered only after the project's tests and the final check pass", async () => {
+  const { run, calls, copies } = setup({ onSolve: repair });
+  const { status, fix } = await run();
+  assert.equal(status, "fixed");
+  assert.deepEqual(fix.files, ["calc.py"]);
+  assert.deepEqual(names(calls), ["plan", "test", "fix", "test", "review", "remove"]);
+  assert.match(calls.at(-2)[1].change, /\+ {4}return a \+ b/);
+  const { text, original } = await copies.version("a/b", fix, "calc.py");
+  assert.match(text, /a \+ b/);
+  assert.match(original, /a - b/);
+});
+
+test("nothing is spent on a fix when the tests already fail", async () => {
+  const { run, calls } = setup({ tests: [false] });
+  const { status, fix } = await run();
+  assert.equal(status, "stuck");
+  assert.match(fix.problem, /already fail/);
+  assert.ok(!names(calls).includes("fix"));
+});
+
+test("failing tests go back to the Solver twice, then it stops", async () => {
+  const { run, calls } = setup({ onSolve: repair, tests: [true, false, false, false] });
+  const { status, fix } = await run();
+  assert.equal(status, "stuck");
+  assert.match(fix.problem, /tests/);
+  const attempts = calls.filter(([name]) => name === "fix").map(([, request]) => request);
+  assert.equal(attempts.length, 3);
+  assert.match(attempts[1].problems, /FAILED test_add/);
+  assert.equal(attempts[1].session, attempts[0].session);
+  assert.ok(!names(calls).includes("review"));
+});
+
+test("problems from the final check go back to the Solver", async () => {
+  const reviews = [{ ok: false, problems: ["no test"], title: "", text: "" }, { ok: true, problems: [], title: "T", text: "X" }];
+  const { run, calls } = setup({ onSolve: repair, tests: [true, true, true], reviews });
+  assert.equal((await run()).status, "fixed");
+  assert.match(calls.filter(([name]) => name === "fix")[1][1].problems, /no test/);
+});
+
+test("a change that holds a key or touches automation is not offered", async () => {
+  const { run } = setup({ tests: [true, true, true, true], onSolve: folder => writeFileSync(join(folder, "calc.py"), `KEY = "ghp_${"a".repeat(36)}"\n`) });
+  const { status, fix } = await run();
+  assert.equal(status, "stuck");
+  assert.match(fix.problem, /password or key/);
+  assert.match(problemsIn({ diff: "", files: [".github/workflows/ci.yml"] }).join(), /automation/);
+  assert.match(problemsIn({ diff: "", files: [] }).join(), /nothing/i);
+});
+
+test("the tests see exactly the change that is offered, and no git history", async () => {
+  const { run, calls } = setup({
+    extra: source => writeFileSync(join(source, ".gitignore"), "hidden.py\n"),
+    onSolve: folder => { repair(folder); writeFileSync(join(folder, "hidden.py"), "x"); },
+  });
+  const { fix } = await run();
+  assert.deepEqual(fix.files, ["calc.py"]);
+  assert.deepEqual(calls.filter(([name]) => name === "test").map(call => call[2]), [[".gitignore", "calc.py"], [".gitignore", "calc.py"]]);
+});
+
+test("test commands that hide failures or test old code are refused", () => {
+  for (const test of ["pytest || true", "pytest; true", "pytest | tee log", "pytest\ntrue", "pytest &"]) assert.equal(isSound({ ...plan, test }), false);
+  assert.equal(isSound({ ...plan, install: "pip install .[test]" }), false);
+  assert.equal(isSound({ ...plan, install: "pip install -e .[test] pytest", test: "npm run build && npm test" }), true);
+  for (const file of ["conftest.py", "tests/conftest.py", "package.json", "vitest.config.ts"]) {
+    assert.match(problemsIn({ diff: "", files: [file] }).join(), /how the tests run/);
+  }
+});
+
+test("a remembered test plan that stopped working is made again once", async () => {
+  const { run, calls, plans } = setup({ onSolve: repair, tests: [false, true, true] });
+  plans["a/b"] = { ...plan, test: "old" };
+  assert.equal((await run()).status, "fixed");
+  assert.equal(names(calls).filter(name => name === "plan").length, 1);
+  assert.equal(plans["a/b"].test, plan.test);
+});
+
+test("a renamed main branch is followed", async () => {
+  const { copies, root } = setup();
+  await copies.start("a/b", "fix/issue-1");
+  const source = join(root, "source");
+  git(source, "branch", "-m", "renamed");
+  writeFileSync(join(source, "later.py"), "x");
+  git(source, "add", "-A");
+  git(source, "commit", "-qm", "later");
+  assert.ok(existsSync(join(await copies.start("a/b", "fix/issue-2"), "later.py")));
+});
+
+test("each issue starts from a clean copy, and earlier fixes are kept", async () => {
+  const first = setup({ onSolve: folder => { repair(folder); writeFileSync(join(folder, "new.txt"), "x"); } });
+  const { fix } = await first.run();
+  const folder = await first.copies.start("a/b", "fix/issue-8");
+  assert.match(readFileSync(join(folder, "calc.py"), "utf8"), /a - b/);
+  assert.match((await first.copies.version("a/b", fix, "new.txt")).text, /x/);
+});
+
+test("project files that point outside are not sent to Claude", async () => {
+  const secret = join(mkdtempSync(join(tmpdir(), "secret-")), "key");
+  writeFileSync(secret, "TOPSECRET");
+  const { run, calls } = setup({ onSolve: repair, extra: source => symlinkSync(secret, join(source, "pyproject.toml")) });
+  await run();
+  assert.ok(!JSON.stringify(calls).includes("TOPSECRET"));
+});
+
+test("harder issues get more requests, and the hardest a stronger model", () => {
+  assert.deepEqual([9, 5, 2].map(ease => effort({ ease })), [
+    { model: "sonnet", requests: 20 }, { model: "sonnet", requests: 40 }, { model: "opus", requests: 60 }]);
+});
+
+test("the search uses names and errors from the issue, not ordinary words", () => {
+  const words = searchWords({ title: "Crash in parse_args", body: "Calling `Context.invoke` in src/core.py raises UsageError when the option is missing" });
+  assert.deepEqual(new Set(words), new Set(["parse_args", "Context.invoke", "src/core.py", "UsageError"]));
+});
+
+test("project code runs without internet, extra rights or a writable copy", async () => {
+  const calls = [];
+  const sandbox = new Sandbox(async args => { calls.push(args); return { code: 0, output: "" }; });
+  await sandbox.prepare("a", "/copy", plan);
+  await sandbox.test("a", "/copy", plan, ["old file.py"]);
+  const runs = calls.filter(args => args[0] === "create").map(args => args.join(" "));
+  assert.equal(runs.length, 2);
+  for (const args of runs) {
+    assert.match(args, /--cap-drop ALL/);
+    assert.match(args, /no-new-privileges/);
+    assert.match(args, /src=\/copy,dst=\/src,readonly/);
+    assert.ok(!/docker\.sock|--privileged| -e |--env/.test(args));
+  }
+  assert.ok(!runs[0].includes("--network none"));
+  assert.match(runs[1], /--network none/);
+  assert.ok(calls.find(args => args.includes("old file.py")));
+  await assert.rejects(sandbox.prepare("a", "/copy", { ...plan, image: "evil/image" }), /cannot be tested/);
+});
+
+test("Docker not running is explained, and is not a failed test", async () => {
+  const sandbox = new Sandbox(async () => ({ code: 1, output: "Cannot connect to the Docker daemon" }));
+  await assert.rejects(sandbox.prepare("a", "/copy", plan), error => /Docker is not running/.test(error.message) && error.stop);
+});
+
+test("long output keeps its end", () => {
+  const text = shorten(`${"a line\n".repeat(5000)}FAILED here`);
+  assert.ok(text.length <= 6000);
+  assert.match(text, /FAILED here$/);
+});
