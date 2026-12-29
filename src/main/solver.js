@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
+import { blocker } from "./kinds.js";
 import { canRun, shorten } from "./sandbox.js";
 import { findPart, setupFiles } from "./parts.js";
 
@@ -85,7 +86,15 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
     const found = (await copies.places(repo, searchWords(issue))).split("\n");
     const tracked = await copies.tracked(repo);
     const part = findPart(tracked, issue, found);
+    const never = blocker(tracked, part);
+    if (never) return stuck(`This project cannot be tested here, so no fix was written and no tokens were used. ${never}`);
     const name = planName(repo, part);
+    if (plans[name]?.cannot && !issue.retry) return stuck(`${plans[name].cannot} This was found on an earlier issue, so no tokens were used. Try again to look once more.`, { output: plans[name].output });
+    if (plans[name]?.cannot) delete plans[name];
+    const cannot = result => {
+      plans[name] = { cannot: result.fix.problem, output: result.fix.output };
+      return result;
+    };
     let plan = plans[name], failed = plan && await baseline(plan);
     if (!plan || failed) {
       delete plans[name];
@@ -94,7 +103,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
       for (let attempt = 0; attempt <= PLAN_RETRIES; attempt++) {
         log(attempt ? `Correcting how the project is installed and tested, try ${attempt} of ${PLAN_RETRIES}` : "Finding out how the project is tested", 0);
         const answer = await claude.plan({ folder: part || ".", files: setup, tries: [...tries] });
-        if (!answer.possible) return stuck(`The project's tests cannot run here. ${answer.reason ?? ""}`.trim(), failed ? { output: failed.fix.output } : {});
+        if (!answer.possible) return cannot(stuck(`The project's tests cannot run here. ${answer.reason ?? ""}`.trim(), failed ? { output: failed.fix.output } : {}));
         plan = inPart(part, answer);
         if (!canRun(plan)) failed = stuck("This kind of project cannot be tested here yet.", { output: `${[plan.image, ...(plan.services ?? []).map(item => item.image)].join(", ")} is not something the app may run.` });
         else if (!isSound(plan)) failed = stuck("Claude did not find a reliable way to run this project's tests.", { output: `$ ${plan.install}\n$ ${plan.test}\nThe test command could hide a failure, or tests an installed copy of the old code.` });
@@ -104,7 +113,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, signal
         await sandbox.remove(image).catch(() => {});
       }
     }
-    if (failed) return failed;
+    if (failed) return cannot(failed);
     plans[name] = plan;
 
     const { model, requests } = effort(issue);
@@ -159,7 +168,7 @@ export async function recheck({ issue, copies, sandbox, claude, plans, log, sign
   const image = `contributions-${randomUUID()}`;
   const plan = plans[planName(repo, fix.part)];
   const unchanged = note => ({ status: "fixed", keep: undefined, fix: { ...fix, note } });
-  if (!plan) return unchanged("The way to run this project's tests is no longer known, so the parts could not be checked on their own.");
+  if (!plan?.test) return unchanged("The way to run this project's tests is no longer known, so the parts could not be checked on their own.");
   let done = false;
   try {
     log("Installing what the tests need", 0);

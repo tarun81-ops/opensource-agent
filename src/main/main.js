@@ -231,7 +231,7 @@ const actions = {
     if (store.issues.some(item => item.repo === issue.repo && item.id !== id && ["solving", "waiting", "fixed"].includes(item.status))) {
       throw new Error("Finish the other fix for this project first. The app keeps to one at a time per project.");
     }
-    store.updateIssue(id, { status: "waiting", fix: undefined });
+    store.updateIssue(id, { status: "waiting", fix: undefined, retry: issue.status === "stuck" });
     refresh();
     job ??= work().finally(() => { job = undefined; });
   },

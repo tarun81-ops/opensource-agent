@@ -127,7 +127,7 @@ test("an install that fails goes back to Claude with the error, twice at most", 
   assert.match(fix.problem, /could not be installed/);
   assert.match(fix.output, /^\$ true\nNo matching/);
   assert.equal(names(bad.calls).filter(name => name === "plan").length, 3);
-  assert.deepEqual(bad.plans, {});
+  assert.match(bad.plans["a/b"].cannot, /could not be installed/);
 });
 
 const twoProjects = source => {
