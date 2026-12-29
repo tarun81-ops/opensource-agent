@@ -331,6 +331,11 @@ function showTerminal(key) {
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(holder);
+    // The shell would get these keys as control characters, so the browser's own copy and paste is used instead.
+    terminal.attachCustomKeyEventHandler(event => {
+      const key = event.key.toLowerCase();
+      return event.metaKey || event.altKey || !event.ctrlKey || !(key === "v" || (key === "c" && terminal.hasSelection()));
+    });
     terminal.onData(text => {
       const screen = screens.get(key);
       if (!screen.ended) return api.typeInTerminal(key, text);

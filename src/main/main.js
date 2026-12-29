@@ -320,6 +320,15 @@ app.on("web-contents-created", (_, contents) => {
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   contents.on("will-navigate", event => event.preventDefault());
   contents.on("will-attach-webview", event => event.preventDefault());
+  // Electron has no right-click menu of its own.
+  contents.on("context-menu", (_, { isEditable, selectionText, editFlags }) => {
+    const items = [
+      isEditable && editFlags.canCut && { role: "cut" },
+      (editFlags.canCopy || selectionText) && { role: "copy" },
+      (isEditable || editFlags.canPaste) && { role: "paste" },
+    ].filter(Boolean);
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(contents) });
+  });
 });
 
 if (!app.requestSingleInstanceLock()) app.quit();
