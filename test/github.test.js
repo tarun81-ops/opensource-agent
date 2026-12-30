@@ -36,6 +36,13 @@ test("every page of results is read", async () => {
   assert.equal((await github.searchAll("x")).length, 207);
 });
 
+test("the number of results is asked for without reading them", async () => {
+  let asked;
+  const github = new GitHub({ fetch: async url => { asked = new URL(url); return Response.json({ total_count: 6297, items: [] }); } });
+  assert.equal(await github.count("is:open"), 6297);
+  assert.equal(asked.searchParams.get("per_page"), "1");
+});
+
 test("a missing file is null and an oversized one is an error", async () => {
   assert.equal(await new GitHub({ fetch: async () => reply("", { status: 404 }) }).file("a/b", "x"), null);
   const big = new GitHub({ fetch: async () => reply("x".repeat(3000)), maxBytes: 1000 });

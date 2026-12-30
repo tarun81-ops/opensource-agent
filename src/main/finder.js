@@ -73,8 +73,14 @@ const titleOf = ({ title, body, number }) => visible(title) || visible((body ?? 
 
 export async function collect(github, repo) {
   const project = await readProject(github, repo);
-  const issues = (await github.searchAll(`repo:${repo} is:issue is:open no:assignee -linked:pr`)).map(issue => ({ ...issue, title: titleOf(issue) }));
+  const all = `repo:${repo} is:issue is:open`, untaken = `${all} no:assignee -linked:pr`;
+  const open = await github.count(all);
+  const issues = (await github.searchAll(untaken)).map(issue => ({ ...issue, title: titleOf(issue) }));
+  // GitHub search stops at 1,000 results, so a missing issue proves nothing beyond that.
+  const complete = issues.length < 1000;
+  const free = complete ? issues.length : await github.count(untaken);
   const taken = mentionedIssues(await github.searchAll(`repo:${repo} is:pr is:open`), repo);
+  const mentioned = issues.filter(issue => taken.has(issue.number)).length;
   const sorted = issues.flatMap(issue => {
     const kind = group(issue);
     if (!kind || taken.has(issue.number)) return [];
@@ -85,8 +91,8 @@ export async function collect(github, repo) {
       status: project.aiBanned ? "by_hand" : kind === "discuss" ? "discuss" : "unrated",
     }];
   });
-  // GitHub search stops at 1,000 results, so a missing issue proves nothing beyond that.
-  return { issues: sorted, complete: issues.length < 1000 };
+  const counts = { open, taken: Math.max(0, open - free) + mentioned, left: issues.length - mentioned - sorted.length, unread: free - issues.length };
+  return { issues: sorted, complete, counts };
 }
 
 export function statusAfterRating({ ai_rule, ready }) {

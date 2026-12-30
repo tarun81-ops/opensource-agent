@@ -76,8 +76,12 @@ export class GitHub {
   pullsFrom = (repo, head) => this.#api(`repos/${repo}/pulls?${new URLSearchParams({ head, state: "all" })}`);
   openPull = (repo, pull) => this.#api(`repos/${repo}/pulls`, "POST", pull);
 
-  search(query, page = 1) {
-    return this.#api(`search/issues?${new URLSearchParams({ q: query, sort: "created", per_page: 100, page })}`);
+  search(query, page = 1, size = 100) {
+    return this.#api(`search/issues?${new URLSearchParams({ q: query, sort: "created", per_page: size, page })}`);
+  }
+
+  async count(query) {
+    return (await this.search(query, 1, 1)).total_count;
   }
 
   /** Forks have no issues of their own, so the work is found in the project that was copied. */

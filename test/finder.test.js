@@ -7,8 +7,9 @@ const issue = (extra = {}) => ({
   number: 1, title: "Parser crashes on empty input", body: BODY, comments: 0, author_association: "NONE",
   labels: [], ...extra, ...(extra.labels ? { labels: extra.labels.map(name => ({ name })) } : {}),
 });
-const fakeGitHub = ({ issues = [], pulls = [], files = {} }) => ({
+const fakeGitHub = ({ issues = [], pulls = [], files = {}, open, free }) => ({
   searchAll: async query => query.includes("is:pr") ? pulls : issues,
+  count: async query => query.includes("no:assignee") ? free ?? issues.length : open ?? issues.length,
   file: async (repo, path) => files[path] ?? null,
 });
 
@@ -67,6 +68,17 @@ test("collecting sorts issues and leaves out taken ones", async () => {
   const { issues, complete } = await collect(github, "a/b");
   assert.deepEqual(issues.map(item => [item.number, item.status]), [[1, "unrated"], [4, "discuss"]]);
   assert.equal(complete, true);
+});
+
+test("the numbers say where the other open issues went", async () => {
+  const github = fakeGitHub({
+    issues: [issue({ number: 1 }), issue({ number: 2 }), issue({ number: 3, labels: ["duplicate"] })],
+    pulls: [{ title: "x", body: "Fixes #2" }], open: 10,
+  });
+  assert.deepEqual((await collect(github, "a/b")).counts, { open: 10, taken: 8, left: 1, unread: 0 });
+  const many = fakeGitHub({ issues: Array.from({ length: 1000 }, (_, at) => issue({ number: at + 1 })), open: 6000, free: 2500 });
+  const { counts, complete } = await collect(many, "a/b");
+  assert.deepEqual([counts, complete], [{ open: 6000, taken: 3500, left: 0, unread: 1500 }, false]);
 });
 
 test("a title that is only a hidden comment gives way to the first line of the text", async () => {
