@@ -8,6 +8,17 @@ const unfinished = issue => issue.status === "solving" || issue.status === "wait
 /** Stopped work can start again. A finished fix stays, even when checking only some of its parts was stopped. */
 export const stopped = ({ keep, ...issue }) => unfinished(issue) ? { ...issue, status: issue.fix?.commit ? "fixed" : "queued" } : issue;
 
+const MAX_CUTS = 3;
+/**
+ * Work that was cut off, because the app or the computer stopped, waits to be continued.
+ * If that keeps happening, the work itself may be the cause, so then the person decides.
+ */
+const cutOff = issue => {
+  if (!unfinished(issue)) return issue;
+  const cuts = (issue.cuts ?? 0) + 1;
+  return cuts > MAX_CUTS ? stopped({ ...issue, cuts: 0 }) : { ...issue, status: "waiting", cuts };
+};
+
 const read = path => {
   try {
     return readFileSync(path);
@@ -44,7 +55,7 @@ export class Store {
   }
 
   #take({ repos, issues, plans = {}, usage = [], ai, setups = {}, settings = {} }) {
-    this.issues = issues.map(stopped);
+    this.issues = issues.map(cutOff);
     this.repos = repos;
     this.plans = plans;
     this.usage = usage;

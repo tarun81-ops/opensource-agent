@@ -105,7 +105,7 @@ test("ratings and skips survive a new check, unless something changed", () => {
   assert.deepEqual(check({ ...found(1, "by_hand"), body: "new details" }, found(2)), ["by_hand", "skipped"]);
 });
 
-test("a finished fix stays when its issue is closed, and stopped work can be started again", () => {
+test("a finished fix stays when its issue is closed, and work that was cut off waits to be continued", () => {
   const folder = mkdtempSync(join(tmpdir(), "store-"));
   const store = new Store(folder, KEY);
   store.addRepo("a/b");
@@ -114,7 +114,7 @@ test("a finished fix stays when its issue is closed, and stopped work can be sta
   store.updateIssue("a/b#2", { ease: 9, status: "solving" });
   store.syncIssues("a/b", [{ ...found(2) }]);
   assert.deepEqual(store.issues.map(item => [item.status, Boolean(item.gone)]), [["fixed", true], ["solving", false]]);
-  assert.deepEqual(new Store(folder, KEY).issues.map(item => item.status), ["fixed", "queued"]);
+  assert.deepEqual(new Store(folder, KEY).issues.map(item => item.status), ["fixed", "waiting"]);
   store.syncIssues("a/b", [found(1, "discuss"), found(2)]);
   assert.equal(store.issues[0].status, "fixed");
 });
@@ -144,12 +144,28 @@ test("settings have safe defaults and refuse other values", () => {
   assert.deepEqual(new Store(dir, KEY).settings, { lockAfter: 30, lockOnSleep: true, setupLimit: 10 });
 });
 
-test("a fix stays ready when checking its kept parts was interrupted", () => {
+test("checking the kept parts goes on after it was cut off", () => {
   const dir = folder();
   const store = new Store(dir, KEY);
   store.addRepo("a/b");
   store.syncIssues("a/b", [found(1)]);
   store.updateIssue("a/b#1", { status: "waiting", keep: [0], fix: { commit: "c", files: [] } });
   const [issue] = new Store(dir, KEY).issues;
-  assert.deepEqual([issue.status, issue.keep], ["fixed", undefined]);
+  assert.deepEqual([issue.status, issue.keep], ["waiting", [0]]);
+});
+
+test("work that is cut off again and again is left to the person, with its progress", () => {
+  const dir = folder();
+  const store = new Store(dir, KEY);
+  store.addRepo("a/b");
+  store.syncIssues("a/b", [found(1)]);
+  store.updateIssue("a/b#1", { status: "solving", progress: { session: "s" } });
+  const seen = [];
+  for (let time = 0; time < 4; time++) {
+    const again = new Store(dir, KEY);
+    again.updateIssue("a/b#1", {});
+    seen.push(again.issues[0].status);
+  }
+  assert.deepEqual(seen, ["waiting", "waiting", "waiting", "queued"]);
+  assert.deepEqual(new Store(dir, KEY).issues[0].progress, { session: "s" });
 });

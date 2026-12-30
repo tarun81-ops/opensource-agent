@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, powerMonitor, protocol, session, shell } from "electron";
 import { Account } from "./account.js";
@@ -33,6 +34,7 @@ const POLICY = [
 const run = promisify(execFile);
 // Many models on OpenRouter remember much less than Claude, so they get a shorter overview of a project.
 const SMALL_ROOM = 80_000;
+const WAIT = 10_000;
 let window, account, store, workspace, copies, terminals, pause, checking, solving, job, leaving, trail, lockTimer, sending;
 let locked = true;
 let lastUsed = 0;
@@ -95,7 +97,7 @@ const MAX_HINT = 2000;
 const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint"];
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "" })),
-  issues: easiestFirst(store.issues).map(issue => Object.fromEntries(VISIBLE.map(key => [key, issue[key]]))),
+  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress) })),
   running: Boolean(pause || solving), live: trail?.snapshot(), message, failed, settings: store.settings, name: account.name,
   ai: { use: store.ai.use, model: store.ai.model, hasKey: Boolean(store.ai.key) },
 });
@@ -135,7 +137,18 @@ async function start() {
   }
 }
 
-async function work() {
+/** After a restart, Docker Desktop and the internet can take a while to be there. */
+async function untilReady(signal) {
+  while (!signal.aborted) {
+    const docker = await run(findProgram("docker"), ["info"], { timeout: 20_000, windowsHide: true }).then(() => true, () => false);
+    if (docker && net.isOnline()) return;
+    say(docker ? "There is no internet yet. The stopped fix continues by itself once there is." : "Start Docker Desktop, and the stopped fix continues by itself.");
+    await wait(WAIT, undefined, { signal }).catch(() => {});
+  }
+  signal.throwIfAborted();
+}
+
+async function work(again) {
   if (solving) return;
   const { signal } = solving = new AbortController();
   const through = router();
@@ -153,6 +166,8 @@ async function work() {
   const sandbox = new Sandbox(undefined, text => trail?.print(text), text => trail?.step(trail.stage ?? 0, text), store);
   let issue;
   try {
+    if (again) await untilReady(signal);
+    await copies.tidy();
     await sandbox.clean();
     await sandbox.makeRoom().catch(() => {});
     while ((issue = store.issues.find(item => item.status === "waiting"))) {
@@ -166,10 +181,10 @@ async function work() {
         trail.step(stage, text);
         say(`${name}: ${text}`);
       };
-      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: tellStep, print: text => trail?.print(text), ...(through && { room: SMALL_ROOM }) });
+      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: tellStep, print: text => trail?.print(text), remember: progress => store.updateIssue(id, { progress }), ...(through && { room: SMALL_ROOM }) });
       const kept = trail.end();
       log(before, kept, result.status);
-      store.updateIssue(id, { ...result, fix: { ...result.fix, trail: kept, by: through?.model } });
+      store.updateIssue(id, { ...result, progress: undefined, cuts: undefined, fix: { ...result.fix, trail: kept, by: through?.model } });
       trail = undefined;
       say(result.status === "fixed" ? `${name}: a fix is ready to read` : `${name}: no fix this time`);
     }
@@ -178,7 +193,8 @@ async function work() {
   } catch (error) {
     if (trail) log(issue, trail.end(), "stopped");
     solving = trail = undefined;
-    for (const item of store.issues) if (item.status === "solving" || item.status === "waiting") store.updateIssue(item.id, { keep: undefined, ...stopped(item) });
+    // Closing the app is not a pause: the work continues when the app is opened again.
+    for (const item of store.issues) if (item.status === "solving" || item.status === "waiting") store.updateIssue(item.id, leaving ? { cuts: 0 } : { keep: undefined, ...stopped(item) });
     if (signal.aborted) say("Paused");
     else say(error.message, true);
   }
@@ -197,9 +213,11 @@ const known = repo => {
 };
 
 function unlock(key) {
+  const opened = !store;
   store ??= new Store(app.getPath("userData"), key);
   locked = false;
   lastUsed = Date.now();
+  if (opened && store.issues.some(issue => issue.status === "waiting")) job ??= work(true).finally(() => { job = undefined; });
   refresh();
 }
 
@@ -280,14 +298,14 @@ const actions = {
     pause?.abort();
     solving?.abort();
   },
-  fixIssue(id, hint = "") {
+  fixIssue(id, hint = "", fresh = false) {
     const issue = findIssue(id);
     if (!["queued", "stuck"].includes(issue.status)) throw new Error("This issue is not ready to fix");
     if (typeof hint !== "string" || hint.length > MAX_HINT) throw new Error(`Keep the hint under ${MAX_HINT} characters`);
     if (store.issues.some(item => item.repo === issue.repo && item.id !== id && !item.fix?.pull && ["solving", "waiting", "fixed"].includes(item.status))) {
       throw new Error("Finish the other fix for this project first. The app keeps to one at a time per project.");
     }
-    store.updateIssue(id, { status: "waiting", fix: undefined, retry: issue.status === "stuck", hint: hint.trim() || undefined });
+    store.updateIssue(id, { status: "waiting", fix: undefined, retry: issue.status === "stuck", ...(fresh && { progress: undefined }), hint: hint.trim() || undefined });
     refresh();
     job ??= work().finally(() => { job = undefined; });
   },

@@ -93,7 +93,7 @@ function turnDial() {
   }
   const ready = issues.filter(issue => issue.status === "queued").length;
   homeMiddle.value.textContent = String(ready);
-  homeMiddle.name.textContent = running ? "Checking issues" : "ready to fix";
+  homeMiddle.name.textContent = running && !issues.some(issue => issue.status === "waiting") ? "Checking issues" : "ready to fix";
   homeDial.set({ busy: running });
 }
 
@@ -102,9 +102,9 @@ function drawHome() {
   const review = of("fixed").filter(issue => !issue.fix.approved), stuck = of("stuck"), kept = of("fixed").filter(issue => issue.fix.approved && !issue.fix.pull);
   const needs = review.length + stuck.length, empty = !state.repos.length;
   const working = [...of("solving"), ...of("waiting")], next = of("queued").slice(0, 3);
-  $("home-title").textContent = empty ? "Add your first project" : needs ? count(needs, "thing needs you", "things need you") : working.length ? "Writing a fix" : "Nothing needs you right now";
+  $("home-title").textContent = empty ? "Add your first project" : needs ? count(needs, "thing needs you", "things need you") : working.length ? (of("solving").length ? "Writing a fix" : "A fix is waiting") : "Nothing needs you right now";
   $("home-lead").textContent = empty ? "The app reads its open issues and finds the ones you can fix."
-    : working.length ? `${state.live?.entries.findLast(entry => entry.kind === "step")?.text ?? "A fix is being written"}.` : next.length ? "Choose an issue below to start on it." : "Check for new issues to find something to fix.";
+    : working.length ? `${state.live?.entries.findLast(entry => entry.kind === "step")?.text ?? (state.message || "A fix is being written")}`.replace(/\.?$/, ".") : next.length ? "Choose an issue below to start on it." : "Check for new issues to find something to fix.";
   $("home-add").hidden = !empty;
   $("start").hidden = empty;
   $("start").textContent = state.running ? "Pause" : "Check for new issues";
@@ -146,7 +146,7 @@ function hintBox({ id, hint = "" }) {
 function drawIssue() {
   const issue = issueById(issueId);
   if (!issue) return go("issues");
-  const { id, status, repo, fix } = issue;
+  const { id, status, repo, fix, begun } = issue;
   const parts = [];
   if (status === "stuck") {
     parts.push(
@@ -154,7 +154,10 @@ function drawIssue() {
       make("label", {}, "A hint for Claude, if you have one", hintBox(issue)),
       make("div", { className: "actions" }, button("Try again", () => attempt(async () => { await api.fixIssue(id, draft.text); draft = {}; }), "primary")));
   }
-  if (status === "queued") parts.push(make("div", { className: "actions" }, button("Write the fix", () => attempt(() => api.fixIssue(id)), "primary")));
+  if (status === "queued") parts.push(
+    begun && make("p", { className: "quiet" }, "A fix for this was started and then paused. It can go on from there."),
+    make("div", { className: "actions" }, button(begun ? "Continue the fix" : "Write the fix", () => attempt(() => api.fixIssue(id, issue.hint)), "primary"),
+      begun && button("Start again", () => attempt(() => api.fixIssue(id, issue.hint, true)))));
   const live = state.live?.id === id && status === "solving";
   if (fix?.trail) parts.unshift(keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)));
   keepPlace(() => redraw($("issue"),
