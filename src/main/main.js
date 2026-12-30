@@ -35,7 +35,9 @@ const run = promisify(execFile);
 // Many models on OpenRouter remember much less than Claude, so they get a shorter overview of a project.
 const SMALL_ROOM = 80_000;
 const WAIT = 10_000;
-let window, account, store, workspace, copies, terminals, pause, checking, solving, job, leaving, trail, lockTimer, sending;
+let window, account, store, workspace, copies, terminals, pause, checking, starting, leaving, lockTimer, sending;
+/** The fixes being written now, by issue. */
+const fixes = new Map();
 let locked = true;
 let lastUsed = 0;
 let message = "";
@@ -94,11 +96,11 @@ function router() {
 }
 
 const MAX_HINT = 2000;
-const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint"];
+const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint", "halt"];
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "" })),
   issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress) })),
-  running: Boolean(pause || solving), live: trail?.snapshot(), message, failed, settings: store.settings, name: account.name,
+  checking: Boolean(pause), lives: [...fixes.values()].flatMap(({ trail }) => trail ? [trail.snapshot()] : []), message, failed, settings: store.settings, name: account.name,
   ai: { use: store.ai.use, model: store.ai.model, hasKey: Boolean(store.ai.key) },
 });
 const send = (channel, ...values) => window?.isDestroyed() === false && window.webContents.send(channel, ...values);
@@ -148,57 +150,103 @@ async function untilReady(signal) {
   signal.throwIfAborted();
 }
 
-async function work(again) {
-  if (solving) return;
-  const { signal } = solving = new AbortController();
-  const through = router();
+const release = (item, more) => store.updateIssue(item.id, { keep: undefined, ...stopped(item), ...more });
+const waiting = () => store.issues.filter(item => item.status === "waiting" && !fixes.has(item.id));
+
+/** Every fix would meet the same problem, so those that wait do not start either. */
+function halt(error) {
+  for (const item of waiting()) release(item);
+  say(error.message, true);
+}
+
+/** Starts the fixes that wait: one for each project, and no more at once than the setting allows. */
+function work(again) {
+  if (starting || leaving || !waiting().length) return;
+  if (fixes.size) return launch();
+  const control = new AbortController(), { signal } = control;
+  const prepare = async () => {
+    const sandbox = shelf();
+    if (again) await untilReady(signal);
+    // These clear everything the app has in Docker and in its copies, so no fix may be running.
+    await copies.tidy();
+    await sandbox.clean();
+    await sandbox.makeRoom().catch(() => {});
+    signal.throwIfAborted();
+  };
+  starting = { control, done: prepare().then(() => {
+    starting = undefined;
+    launch();
+  }, error => {
+    starting = undefined;
+    if (!signal.aborted) halt(error);
+    else if (!leaving) work();
+  }) };
+}
+
+function launch() {
+  for (const issue of waiting()) {
+    if (leaving || fixes.size >= store.settings.atOnce) return;
+    if ([...fixes.values()].some(({ repo }) => repo === issue.repo)) continue;
+    const fix = { repo: issue.repo, control: new AbortController() };
+    fixes.set(issue.id, fix);
+    fix.done = write(issue, fix).finally(() => {
+      fixes.delete(issue.id);
+      refresh();
+      work();
+    });
+  }
+}
+
+async function write(issue, fix) {
+  const { signal } = fix.control, { id } = issue;
+  const name = `${issue.repo} #${issue.number}`, through = router();
   let steps = 0, limit = 0;
+  const trail = fix.trail = new Trail(id, () => locked || !fixes.has(id) || send("live", trail.snapshot()), Date.now, through?.prices);
   const own = name => (request, options) => {
     limit += request.requests ?? 0;
     return claude[name](request, { ...options, signal, router: through, watch: (event, folder) => {
       if (name === "fix" && event.type === "result") steps += event.num_turns || 0;
-      trail?.claude(event, folder);
+      trail.claude(event, folder);
     } });
   };
-  const log = ({ id, repo, number, title, keep }, { tokens, cost, time }, result) =>
+  const { repo, number, title, keep } = issue;
+  const log = ({ tokens, cost, time }, result) =>
     store.addUsage({ id, kind: keep ? "check" : "fix", repo, number, title, tokens, cost, time, steps, limit, billed: Boolean(through), result });
   const helper = { plan: own("plan"), fix: own("fix"), review: own("review") };
-  const sandbox = new Sandbox(undefined, text => trail?.print(text), text => trail?.step(trail.stage ?? 0, text), store);
-  let issue;
+  const print = text => trail.print(text);
+  const sandbox = new Sandbox(undefined, print, text => trail.step(trail.stage ?? 0, text), store);
+  const tellStep = (text, stage) => {
+    trail.step(stage, text);
+    say(`${name}: ${text}`);
+  };
   try {
-    if (again) await untilReady(signal);
-    await copies.tidy();
-    await sandbox.clean();
-    await sandbox.makeRoom().catch(() => {});
-    while ((issue = store.issues.find(item => item.status === "waiting"))) {
-      const name = `${issue.repo} #${issue.number}`;
-      const { id } = issue;
-      store.updateIssue(id, { status: "solving" });
-      const before = { ...issue };
-      steps = limit = 0;
-      trail = new Trail(id, () => locked || !trail || send("live", trail.snapshot()), Date.now, through?.prices);
-      const tellStep = (text, stage) => {
-        trail.step(stage, text);
-        say(`${name}: ${text}`);
-      };
-      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: tellStep, print: text => trail?.print(text), remember: progress => store.updateIssue(id, { progress }), ...(through && { room: SMALL_ROOM }) });
-      const kept = trail.end();
-      log(before, kept, result.status);
-      store.updateIssue(id, { ...result, progress: undefined, cuts: undefined, fix: { ...result.fix, trail: kept, by: through?.model } });
-      trail = undefined;
-      say(result.status === "fixed" ? `${name}: a fix is ready to read` : `${name}: no fix this time`);
-    }
-    solving = undefined;
-    refresh();
+    store.updateIssue(id, { status: "solving" });
+    const result = await (keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: tellStep, print, remember: progress => store.updateIssue(id, { progress }), ...(through && { room: SMALL_ROOM }) });
+    const kept = trail.end();
+    fix.trail = undefined;
+    log(kept, result.status);
+    store.updateIssue(id, { ...result, progress: undefined, cuts: undefined, fix: { ...result.fix, trail: kept, by: through?.model } });
+    say(result.status === "fixed" ? `${name}: a fix is ready to read` : `${name}: no fix this time`);
   } catch (error) {
-    if (trail) log(issue, trail.end(), "stopped");
-    solving = trail = undefined;
+    log(trail.end(), "stopped");
+    fix.trail = undefined;
     // Closing the app is not a pause: the work continues when the app is opened again.
-    for (const item of store.issues) if (item.status === "solving" || item.status === "waiting") store.updateIssue(item.id, leaving ? { cuts: 0 } : { keep: undefined, ...stopped(item) });
-    if (signal.aborted) say("Paused");
-    else say(error.message, true);
+    if (leaving) return;
+    release(issue, signal.aborted ? {} : { halt: error.message });
+    if (signal.aborted) say(`${name}: paused`);
+    else halt(error);
   }
 }
+
+/** Stops one fix, or all of them. */
+function pauseFixes(id) {
+  for (const item of waiting()) if (!id || item.id === id) release(item);
+  for (const [key, { control }] of fixes) if (!id || key === id) control.abort();
+  if (!waiting().length) starting?.control.abort();
+  refresh();
+}
+
+const allStopped = () => Promise.allSettled([checking, starting?.done, ...[...fixes.values()].map(({ done }) => done)]);
 
 const shelf = () => new Sandbox(undefined, undefined, undefined, store);
 
@@ -217,7 +265,7 @@ function unlock(key) {
   store ??= new Store(app.getPath("userData"), key);
   locked = false;
   lastUsed = Date.now();
-  if (opened && store.issues.some(issue => issue.status === "waiting")) job ??= work(true).finally(() => { job = undefined; });
+  if (opened) work(true);
   refresh();
 }
 
@@ -260,9 +308,9 @@ const entrance = {
   async startAgain() {
     if (!locked) throw new Error("Lock the app first");
     pause?.abort();
-    solving?.abort();
+    if (store) pauseFixes();
     terminals.closeAll();
-    await Promise.allSettled([checking, job]);
+    await allStopped();
     store = undefined;
     const folder = app.getPath("userData");
     await rm(join(folder, "contributions.dat"), { force: true });
@@ -296,7 +344,10 @@ const actions = {
   },
   pause() {
     pause?.abort();
-    solving?.abort();
+  },
+  pauseFix(id) {
+    findIssue(id);
+    pauseFixes(id);
   },
   fixIssue(id, hint = "", fresh = false) {
     const issue = findIssue(id);
@@ -305,9 +356,9 @@ const actions = {
     if (store.issues.some(item => item.repo === issue.repo && item.id !== id && !item.fix?.pull && ["solving", "waiting", "fixed"].includes(item.status))) {
       throw new Error("Finish the other fix for this project first. The app keeps to one at a time per project.");
     }
-    store.updateIssue(id, { status: "waiting", fix: undefined, retry: issue.status === "stuck", ...(fresh && { progress: undefined }), hint: hint.trim() || undefined });
+    store.updateIssue(id, { status: "waiting", fix: undefined, halt: undefined, retry: issue.status === "stuck", ...(fresh && { progress: undefined }), hint: hint.trim() || undefined });
     refresh();
-    job ??= work().finally(() => { job = undefined; });
+    work();
   },
   fixParts(id) {
     const { repo, fix } = findIssue(id);
@@ -324,7 +375,7 @@ const actions = {
     if (chosen.length === all.length) store.updateIssue(id, { fix: { ...fix, approved: true, note: undefined } });
     else {
       store.updateIssue(id, { status: "waiting", keep: chosen });
-      job ??= work().finally(() => { job = undefined; });
+      work();
     }
     refresh();
   },
@@ -409,6 +460,7 @@ const actions = {
   async setSetting(name, value) {
     store.set(name, value);
     refresh();
+    if (name === "atOnce") work();
     // When Docker is not running, the next fix makes the room.
     if (name === "setupLimit") return (await shelf().makeRoom().catch(() => [])).length;
   },
@@ -471,14 +523,16 @@ else {
     if (leaving) return;
     leaving = "waiting";
     pause?.abort();
-    solving?.abort();
+    for (const item of store?.issues ?? []) if (item.status === "solving" || item.status === "waiting") store.updateIssue(item.id, { cuts: 0 });
+    starting?.control.abort();
+    for (const { control } of fixes.values()) control.abort();
     if (window && !window.isDestroyed()) {
       const closed = new Promise(resolve => window.once("closed", resolve));
       window.close();
       await closed;
     }
     terminals?.closeAll();
-    await Promise.allSettled([...working, job]);
+    await Promise.allSettled([...working, allStopped()]);
     leaving = "ready";
     app.quit();
   });

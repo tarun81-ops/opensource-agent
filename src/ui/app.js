@@ -61,7 +61,7 @@ function commands() {
     ...[["Home"], ["Issues"], ["Workspace"], ["Pull requests", "pulls"], ["Usage"], ["Settings"]].map(([name, id = name.toLowerCase()]) => ({ text: `Go to ${name}`, run: () => go(id) })),
     { text: `Use the ${isDark() ? "light" : "dark"} look`, run: () => { setTheme(isDark() ? "light" : "dark"); $("theme").value = theme; } },
     ...state.repos.map(({ name }) => ({ text: `Open ${name}`, note: "project", run: () => openInWorkspace(name) })),
-    state.running ? { text: "Pause", run: () => attempt(() => api.pause()) } : { text: "Check for new issues", run: () => attempt(() => api.start()) },
+    state.checking ? { text: "Pause checking", run: () => attempt(() => api.pause()) } : { text: "Check for new issues", run: () => attempt(() => api.start()) },
     { text: "Lock the app", note: "Ctrl+L", run: () => attempt(lock) },
   ];
 }

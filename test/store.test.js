@@ -136,12 +136,12 @@ test("a list saved before there was a login is taken over, and the readable file
 test("settings have safe defaults and refuse other values", () => {
   const dir = folder();
   const store = new Store(dir, KEY);
-  assert.deepEqual(store.settings, { lockAfter: 10, lockOnSleep: true, setupLimit: 10 });
+  assert.deepEqual(store.settings, { lockAfter: 10, lockOnSleep: true, setupLimit: 10, atOnce: 3 });
   store.set("lockAfter", 30);
   assert.throws(() => store.set("lockAfter", 0), /setting/);
   assert.throws(() => store.set("lockOnSleep", "no"), /setting/);
   assert.throws(() => store.set("__proto__", {}), /setting/);
-  assert.deepEqual(new Store(dir, KEY).settings, { lockAfter: 30, lockOnSleep: true, setupLimit: 10 });
+  assert.deepEqual(new Store(dir, KEY).settings, { lockAfter: 30, lockOnSleep: true, setupLimit: 10, atOnce: 3 });
 });
 
 test("checking the kept parts goes on after it was cut off", () => {

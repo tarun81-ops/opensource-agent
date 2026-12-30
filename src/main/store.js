@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { open, replaceFile, seal } from "./crypto.js";
 import { record } from "./usage.js";
 
-const SETTINGS = { lockAfter: [10, 30, 60], lockOnSleep: [true, false], setupLimit: [5, 10, 20, 50] };
+const SETTINGS = { lockAfter: [10, 30, 60], lockOnSleep: [true, false], setupLimit: [5, 10, 20, 50], atOnce: [1, 2, 3, 4, 6] };
 const unfinished = issue => issue.status === "solving" || issue.status === "waiting";
 /** Stopped work can start again. A finished fix stays, even when checking only some of its parts was stopped. */
 export const stopped = ({ keep, ...issue }) => unfinished(issue) ? { ...issue, status: issue.fix?.commit ? "fixed" : "queued" } : issue;
@@ -35,7 +35,7 @@ export class Store {
   usage = [];
   ai = { use: "claude", key: "", model: null };
   setups = {};
-  settings = { lockAfter: 10, lockOnSleep: true, setupLimit: 10 };
+  settings = { lockAfter: 10, lockOnSleep: true, setupLimit: 10, atOnce: 3 };
 
   constructor(folder, key) {
     mkdirSync(folder, { recursive: true });
@@ -119,12 +119,12 @@ export class Store {
       fresh.delete(old.id);
       if (!now) {
         if (old.repo !== repo || !complete) merged.push(old);
-        else if (old.fix || old.status === "solving") merged.push({ ...old, gone: true });
+        else if (old.fix || unfinished(old)) merged.push({ ...old, gone: true });
         continue;
       }
       const same = old.title === now.title && old.body === now.body && String(old.aiQuotes) === String(now.aiQuotes);
       if (old.status === "skipped") merged.push({ ...old, ...now, status: "skipped", before: old.fix ? old.before : now.status });
-      else if (old.fix?.commit || old.status === "solving") merged.push({ ...old, gone: false });
+      else if (old.fix?.commit || unfinished(old)) merged.push({ ...old, gone: false });
       else if (old.ease && same && now.status === "unrated") merged.push({ ...old, ...now, status: old.status, gone: false });
       else merged.push(now);
     }

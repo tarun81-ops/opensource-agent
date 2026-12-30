@@ -61,7 +61,7 @@ await check(async () => {
   await openApp();
   await unlock(PASSWORD);
   await window.page.waitForTimeout(1500);
-  assert.equal(await window.page.evaluate(() => window.contributions.state().then(({ running }) => running)), false);
+  assert.equal(await window.page.evaluate(() => window.contributions.state().then(({ issues }) => issues.some(({ status }) => ["solving", "waiting"].includes(status)))), false);
   await first();
   await window.page.getByRole("button", { name: "Continue the fix" }).click();
   await window.page.locator(".part").first().waitFor({ timeout: 200_000 });

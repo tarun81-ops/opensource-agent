@@ -27,6 +27,10 @@ The first time, you choose a name and a password, and get a recovery code. Keep 
 - A fix that is being written goes on while the app is locked. For that, the key stays in memory until you close the app.
 - Project folders, and the private copies that fixes are written in, are normal folders. The password does not protect them from someone who can use your computer account. Your computer's own password and drive encryption, such as BitLocker, do that.
 
+## Several projects
+
+You can leave a project at any moment and go on in another one. A fix keeps running in the first while you read code, edit or start a fix in the second. Three projects at most get a fix at the same time, and Settings changes that number. Each fix has its own live view and its own Pause button.
+
 ## Watching a fix
 
 Open an issue while its fix is being written to follow it live: the four stages and their time, each file Claude reads or changes, what the installation and the tests print, and the tokens used so far. The record stays with the issue under "How it went". The API price shows what the work would cost through the API; with your own Claude login, your plan covers it.
@@ -73,7 +77,7 @@ If you paste a link to your own fork, the app adds the original project, because
 - Fixes work for any project whose tests can run in a Linux container. Tried on real projects in Python, JavaScript and TypeScript, Go, Rust, Java, Ruby, PHP, C# and C. C++, Kotlin, Elixir, Dart, Swift, Perl, Haskell and Julia are allowed but not tried yet.
 - Tests that need PostgreSQL, MySQL, MariaDB, Redis or MongoDB get their own empty database for each run. Other services do not work.
 - Android, iPhone, Mac, Windows-only and Unity projects cannot be tested here. The app says so and writes no fix. When a project's setup fails, the reason is kept, so the next issue does not spend tokens on it again.
-- It works on one fix per project at a time.
+- It works on one fix per project at a time, and on three projects at the same time. Settings can change how many.
 - The Claude, OpenRouter and pull request steps have been tested with stand-ins, not yet with real accounts.
 - Tested on Linux. Mac and Windows have not been tried.
 
