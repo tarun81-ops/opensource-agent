@@ -103,7 +103,8 @@ let shown;
 export function liveView(live) {
   if (shown?.id !== live.id || shown.live && shown.live.time > live.time) {
     shown?.end();
-    shown = new Live(live.id);
+    const made = shown = new Live(live.id);
+    queueMicrotask(() => made.tick());
   }
   shown.update(live);
   return shown.element;
