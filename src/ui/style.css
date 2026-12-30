@@ -183,7 +183,8 @@ nav button, nav .brand { z-index: 1; }
 
 .page { width: 100%; max-width: 1080px; margin: 0 auto; padding: 40px 44px 56px; }
 .page > header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
-.page > header > div { flex: 1 1 320px; min-width: 0; }
+.page > header > div:first-child { flex: 1 1 320px; min-width: 0; }
+.page > header > .actions { margin: 0; }
 .page h2 { margin: 32px 0 10px; }
 .page > header + h2 { margin-top: 0; }
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 340px); align-items: center; gap: 32px 56px; margin: 8px 0 28px; }

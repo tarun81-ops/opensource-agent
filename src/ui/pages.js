@@ -11,7 +11,7 @@ import { drawUsage } from "./usage.js";
 
 const SHOWN = 30;
 const REASONS = {
-  unrated: "This has not been rated yet. Check for new issues to rate it.",
+  unrated: "This has not been rated yet. The app rates up to 100 issues of a project at a time, the most promising first. Check for new issues to rate more.",
   discuss: "The maintainers or the reporter need to say more before anyone writes code.",
   by_hand: "This project does not accept AI-written code, so the app writes no fix for it. You can write one yourself.",
   check_ai_rule: "This project’s rule about AI is not clear. Read its guide or ask the maintainers first.",
@@ -100,9 +100,8 @@ function addForm(id) {
   const input = make("input", { id, placeholder: "owner/name or a GitHub link", autocomplete: "off", spellcheck: false, required: true });
   const form = make("form", { className: "add" }, make("label", {}, "GitHub project ", input), make("button", { type: "submit", className: "primary" }, "Add"), make("p", { className: "error", attributes: { role: "alert" } }));
   onSubmit(form, async () => {
-    const fork = await api.addRepo(input.value);
+    await api.addRepo(input.value);
     input.value = "";
-    tell(fork ? `${fork.copy} is a copy of ${fork.name}, so ${fork.name} was added. That is where the issues are.` : "Project added. Check for new issues to see what it needs.");
   });
   return form;
 }
@@ -137,7 +136,6 @@ function drawHome() {
     : working.length ? `${stepOf(state.lives[0]) ?? (state.message || "A fix is being written")}`.replace(/\.?$/, ".") : next.length ? "Choose an issue below to start on it." : "Check for new issues to find something to fix.";
   $("home-add").hidden = !empty;
   $("start").hidden = empty;
-  $("start").textContent = state.checking ? "Pause" : "Check for new issues";
   turnDial();
   const part = (title, rows) => rows.length ? [title && make("h2", {}, title), sheet(...rows)] : [];
   redraw($("home-lists"),
@@ -152,6 +150,21 @@ function drawHome() {
     ...part("Easiest next", next.map(issue => row({ ...about(issue), detail: place(issue) }, label(issue), button("Open", () => openIssue(issue), "plain opens")))));
 }
 
+/** GitHub shows more issues than the list, so this says where the others went. */
+function tally({ name, note, counts }) {
+  const listed = state.issues.filter(issue => issue.repo === name).length;
+  if (note) return note;
+  if (!counts) return listed ? count(listed, "issue", "issues") : state.checking ? "Reading its issues now" : "Not checked yet";
+  const { open, taken, left, unread } = counts, number = value => value.toLocaleString("en");
+  return [
+    `${count(listed, "issue", "issues")} here. GitHub has ${number(open)} open:`,
+    `${new Intl.ListFormat("en").format([
+      `${number(taken)} already ${taken === 1 ? "has" : "have"} someone or a pull request`,
+      left && `${number(left)} left out (security, duplicate or declined)`, unread && `${number(unread)} older ones not read`,
+    ].filter(Boolean))}.`,
+  ].join(" ");
+}
+
 function drawIssues() {
   if (!state.repos.some(({ name }) => name === only)) only = "";
   const names = ["", ...state.repos.map(({ name }) => name)];
@@ -159,18 +172,18 @@ function drawIssues() {
   $("only").value = only;
   $("only").hidden = state.repos.length < 2;
   const members = GROUPS.map(([, , statuses]) => state.issues.filter(issue => statuses.includes(issue.status) && (!only || issue.repo === only)));
-  $("issues-lead").textContent = state.repos.length ? `Easiest first, from ${count(state.repos.length, "project", "projects")}.` : "Add a project to see its issues.";
+  $("issues-lead").textContent = only || state.repos.length === 1 ? tally(state.repos.find(({ name }) => name === only) ?? state.repos[0]) : state.repos.length ? `Easiest first, from ${count(state.repos.length, "project", "projects")}.` : "Add a project to see its issues.";
   redraw($("groups"), ...GROUPS.map(([id, name], index) => make("button", { type: "button", onclick: () => { group = id; shown = SHOWN; drawIssues(); }, key: id, attributes: { "aria-pressed": String(id === group) } }, name, make("span", { className: "count" }, String(members[index].length)))));
   const list = members[GROUPS.findIndex(([id]) => id === group)];
   const ordered = group === "ready" ? list.toSorted((a, b) => Math.min(GROUPS[0][2].indexOf(a.status), 4) - Math.min(GROUPS[0][2].indexOf(b.status), 4)) : list;
   redraw($("issue-list"),
     ordered.length ? sheet(...ordered.slice(0, shown).map(issue => row({ ...about(issue), detail: place(issue) }, label(issue), button("Open", () => openIssue(issue), "plain opens"))))
-      : make("p", { className: "quiet empty" }, state.repos.length ? "There is nothing here. Press “Check for new issues” on the Home page." : "No issues yet."),
+      : make("p", { className: "quiet empty" }, state.checking ? "Still checking. Issues appear here as soon as they are read." : state.repos.length ? "There is nothing here. Press “Check for new issues” to look again." : "No issues yet."),
     ordered.length > shown && button(`Show ${Math.min(SHOWN, ordered.length - shown)} more`, () => { shown += SHOWN; drawIssues(); }, "outline", { key: "more" }));
-  redraw($("projects"), state.repos.length ? sheet(...state.repos.map(({ name, note }) => row({ title: name, detail: note || count(state.issues.filter(issue => issue.repo === name).length, "issue", "issues"), key: name, repo: name },
-    state.repos.length > 1 && button("Show issues", () => showIssuesOf(name)),
-    button("Open in workspace", () => openProject(name)),
-    button("Remove", () => attempt(() => api.removeRepo(name)), "plain", { title: "Removes it from this list. Its folder stays on your computer." }))))
+  redraw($("projects"), state.repos.length ? sheet(...state.repos.map(repo => row({ title: repo.name, detail: tally(repo), key: repo.name, repo: repo.name },
+    state.repos.length > 1 && button("Show issues", () => showIssuesOf(repo.name)),
+    button("Open in workspace", () => openProject(repo.name)),
+    button("Remove", () => attempt(() => api.removeRepo(repo.name)), "plain", { title: "Removes it from this list. Its folder stays on your computer." }))))
     : make("p", { className: "quiet empty" }, "No projects yet."));
 }
 
@@ -262,6 +275,8 @@ export function draw(next) {
   state = next;
   for (const live of state.lives) live.received = performance.now();
   tell(state.message, state.failed);
+  for (const [id, stop] of [["start", "Pause"], ["check", "Pause checking"]]) $(id).textContent = state.checking ? stop : "Check for new issues";
+  $("check").hidden = !state.repos.length;
   drawNav();
   drawPage();
 }
@@ -296,7 +311,7 @@ export function setUpPages(actions) {
   setUpStorage();
   $("only").addEventListener("change", () => { only = $("only").value; shown = SHOWN; drawIssues(); });
   $("pulls-refresh").addEventListener("click", drawPulls);
-  $("start").addEventListener("click", () => attempt(() => state.checking ? api.pause() : api.start()));
+  for (const id of ["start", "check"]) $(id).addEventListener("click", () => attempt(() => state.checking ? api.pause() : api.start()));
   $("at-once").addEventListener("change", () => attempt(() => api.setSetting("atOnce", Number($("at-once").value))));
   $("lock-after").addEventListener("change", () => attempt(() => api.setSetting("lockAfter", Number($("lock-after").value))));
   $("lock-sleep").addEventListener("change", () => attempt(() => api.setSetting("lockOnSleep", $("lock-sleep").checked)));
