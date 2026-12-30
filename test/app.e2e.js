@@ -73,6 +73,9 @@ await check(async () => {
   await page.getByText("You set this issue aside.").waitFor();
   await page.getByRole("button", { name: "Bring back" }).click();
   await page.getByRole("button", { name: "Write the fix" }).waitFor();
+  await page.getByRole("button", { name: "Show pallets/click" }).click();
+  await page.locator("#issue-list li strong").first().click();
+  await page.getByRole("button", { name: "Write the fix" }).waitFor();
 
   await page.locator("#issue").getByRole("button", { name: "Open project" }).click();
   await page.getByRole("button", { name: "src", exact: true }).click({ timeout: 120_000 });
@@ -172,7 +175,12 @@ await check(async () => {
   await nav("Settings");
   await page.locator("#tools").getByText("Ready").first().waitFor();
   await shot("14-settings-dark");
-  await page.getByLabel("Colours").selectOption("light");
+  await page.getByLabel("Colours").focus();
+  await page.keyboard.press("Space");
+  await page.getByRole("option", { name: "Light" }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.getByLabel("Colours").inputValue(), "light");
   await shot("15-settings");
   await page.getByLabel("Lock after").selectOption("60");
   await page.getByRole("switch").uncheck();
