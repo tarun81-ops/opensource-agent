@@ -26,6 +26,12 @@ function readPart(raw) {
 export class Copies extends Workspace {
   async start(repo, branch) {
     const folder = await this.open(repo);
+    // Git for Windows changes line endings, which breaks scripts and tests in a Linux container.
+    if ((await git(folder, "config", "--local", "--get", "core.autocrlf").catch(() => "")).trim() !== "false") {
+      await git(folder, "config", "core.autocrlf", "false");
+      await git(folder, "rm", "-r", "--quiet", "--cached", "--ignore-unmatch", "--", ".");
+      await git(folder, "reset", "--quiet", "--hard");
+    }
     await git(folder, "fetch", "--quiet", "--prune", "origin");
     await git(folder, "remote", "set-head", "origin", "--auto");
     await this.goTo(repo, branch, "origin/HEAD");

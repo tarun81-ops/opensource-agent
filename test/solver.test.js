@@ -277,3 +277,19 @@ test("when the kept parts fail the tests, the whole fix stays as it was", async 
   assert.match((await copies.version("a/b", result.fix, "calc.py")).text, /a \+ b/);
   assert.match(git(copies.folder("a/b"), "rev-parse", "HEAD"), new RegExp(fix.commit));
 });
+
+test("line endings stay as the project has them, also where git is set to change them", async () => {
+  const { copies, root } = setup({ extra: source => writeFileSync(join(source, "run.sh"), "echo a\necho b\n") });
+  writeFileSync(join(root, "gitconfig"), "[core]\n\tautocrlf = true\n[user]\n\tname = t\n\temail = t@t\n");
+  const before = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = join(root, "gitconfig");
+  try {
+    const folder = await copies.start("a/b", "fix/issue-1");
+    assert.equal(readFileSync(join(folder, "run.sh"), "utf8"), "echo a\necho b\n");
+    assert.equal(readFileSync(join(await copies.export("a/b"), "run.sh"), "utf8"), "echo a\necho b\n");
+    assert.deepEqual((await copies.change("a/b")).files, []);
+  } finally {
+    if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = before;
+  }
+});
