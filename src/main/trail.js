@@ -21,6 +21,9 @@ export function readEvent(event, folder) {
   });
 }
 
+const DOING = { thinking: "Claude is thinking", text: "Claude is writing", tool_use: "Claude is choosing its next step" };
+const doing = event => event?.type === "stream_event" ? DOING[event.event?.content_block?.type] : undefined;
+
 /** Claude Code repeats a message's usage once for each piece of it, so only the last count for each message is kept. */
 export class Spending {
   #messages = new Map();
@@ -48,6 +51,8 @@ export class Trail {
   #stages = [];
   #output = "";
   #old = false;
+  #doing = "";
+  #heard;
   #spending = new Spending();
   #timer;
 
@@ -79,6 +84,8 @@ export class Trail {
       this.stage = stage;
     }
     this.#old = true;
+    this.#doing = "";
+    this.#heard = this.now();
     this.#add("step", text);
   }
 
@@ -90,6 +97,8 @@ export class Trail {
   }
 
   claude(event, folder) {
+    this.#heard = this.now();
+    this.#doing = event?.type === "result" ? "" : doing(event) ?? this.#doing;
     this.#spending.add(event);
     for (const { kind, text } of readEvent(event, folder)) this.#add(kind, text);
     this.#changed();
@@ -97,6 +106,7 @@ export class Trail {
 
   /** What a step printed stays until the next one prints something, so a short run can still be read. */
   print(text) {
+    this.#heard = this.now();
     if (this.#old) this.#output = "";
     this.#old = false;
     this.#output = (this.#output + text).slice(-MAX_OUTPUT);
@@ -106,7 +116,7 @@ export class Trail {
   snapshot() {
     return {
       id: this.id, time: this.now() - this.started, stage: this.stage, stages: Array.from(this.#stages, stage => ({ ...stage })),
-      entries: [...this.#entries], output: plain(this.#output), ...this.#spending.total,
+      entries: [...this.#entries], doing: this.#doing, quiet: this.now() - (this.#heard ?? this.started), output: plain(this.#output), ...this.#spending.total,
     };
   }
 
@@ -114,7 +124,7 @@ export class Trail {
   end() {
     clearTimeout(this.#timer);
     this.#stop(this.now() - this.started);
-    const { output, id, stage, ...kept } = this.snapshot();
+    const { output, id, stage, doing, quiet, ...kept } = this.snapshot();
     return kept;
   }
 }

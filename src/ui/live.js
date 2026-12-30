@@ -35,13 +35,14 @@ class Live {
     this.count = 0;
     this.time = make("strong", { className: "clock" });
     this.now = make("p", { className: "now", attributes: { role: "status" } });
+    this.sign = make("p", { className: "sign quiet" });
     this.stages = make("ol", { className: "steps", attributes: { "aria-label": "Stages" } }, ...STAGES.map(name => make("li", {}, make("span", {}, name), make("small", {}))));
     this.feed = make("ol", { className: "feed", tabIndex: 0, attributes: { "aria-label": "What has happened" } });
     this.values = make("dl", { className: "numbers" });
     this.output = make("pre", { tabIndex: 0, attributes: { "aria-label": "Test output" } });
     this.screen = make("section", { className: "output" }, make("h2", {}, "Output"), this.output);
     this.element = make("div", { className: "live" },
-      make("div", { className: "sheet pad top" }, make("div", { className: "headline" }, this.now, this.time), this.stages),
+      make("div", { className: "sheet pad top" }, make("div", { className: "headline" }, this.now, this.time), this.sign, this.stages),
       make("div", { className: "columns" }, make("section", {}, make("h2", {}, "Activity"), this.feed), make("aside", {}, make("h2", {}, "So far"), this.values)),
       this.screen);
     this.timer = setInterval(() => this.tick(), 1000);
@@ -51,6 +52,8 @@ class Live {
     if (!this.element.isConnected) return;
     const time = this.base + performance.now() - this.received;
     this.time.textContent = clock(time);
+    const quiet = this.live.quiet + performance.now() - this.received, since = time - (this.step?.at ?? 0);
+    this.sign.textContent = [this.live.doing, `${clock(since)} on this step`, quiet > 10_000 && `nothing new for ${clock(quiet)}, still running`].filter(Boolean).join(", ");
     this.live.stages.forEach((stage, index) => {
       this.stages.children[index].lastChild.textContent = stage ? clock(stage.spent + (stage.since === undefined ? 0 : time - stage.since)) : "";
     });
@@ -60,6 +63,7 @@ class Live {
     const { feed, output } = this;
     Object.assign(this, { live, base: live.time, received: performance.now() });
     const last = live.entries.findLast(entry => entry.kind === "step");
+    this.step = last;
     if (last && this.now.textContent !== last.text) this.now.textContent = last.text;
     [...this.stages.children].forEach((item, index) => { item.className = index < live.stage ? "done" : index === live.stage ? "now" : ""; });
     const key = entry => entry && `${entry.at} ${entry.kind} ${entry.text}`;

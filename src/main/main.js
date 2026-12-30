@@ -107,7 +107,7 @@ async function work() {
   const watch = (event, folder) => trail?.claude(event, folder);
   const own = name => (request, options) => claude[name](request, { ...options, signal, watch });
   const helper = { plan: own("plan"), fix: own("fix"), review: own("review") };
-  const sandbox = new Sandbox(undefined, text => trail?.print(text));
+  const sandbox = new Sandbox(undefined, text => trail?.print(text), text => trail?.step(trail.stage ?? 0, text));
   let issue;
   try {
     await sandbox.clean();
@@ -120,7 +120,7 @@ async function work() {
         trail.step(stage, text);
         say(`${name}: ${text}`);
       };
-      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log });
+      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log, print: text => trail?.print(text) });
       store.updateIssue(id, { ...result, fix: { ...result.fix, trail: trail.end() } });
       trail = undefined;
       say(result.status === "fixed" ? `${name}: a fix is ready to read` : `${name}: no fix this time`);

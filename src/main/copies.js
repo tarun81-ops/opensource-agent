@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import { findProgram } from "./programs.js";
-import { git, Workspace } from "./workspace.js";
+import { follow, git, Workspace } from "./workspace.js";
 
 const list = text => text.split("\0").filter(Boolean);
 
@@ -24,18 +24,22 @@ function readPart(raw) {
 
 /** The Solver's own clones, kept apart from the ones the person edits. Each fix is a branch. */
 export class Copies extends Workspace {
-  async start(repo, branch) {
-    const folder = await this.open(repo);
+  async start(repo, branch, signal, print) {
+    const folder = await this.open(repo, print);
     // Git for Windows changes line endings, which breaks scripts and tests in a Linux container.
     if ((await git(folder, "config", "--local", "--get", "core.autocrlf").catch(() => "")).trim() !== "false") {
       await git(folder, "config", "core.autocrlf", "false");
       await git(folder, "rm", "-r", "--quiet", "--cached", "--ignore-unmatch", "--", ".");
       await git(folder, "reset", "--quiet", "--hard");
     }
-    await git(folder, "fetch", "--quiet", "--prune", "origin");
+    await follow(folder, ["fetch", "--progress", "--prune", "origin"], { signal, print });
     await git(folder, "remote", "set-head", "origin", "--auto");
     await this.goTo(repo, branch, "origin/HEAD");
     return folder;
+  }
+
+  async head(repo) {
+    return (await git(this.folder(repo), "rev-parse", "HEAD")).trim();
   }
 
   async change(repo) {

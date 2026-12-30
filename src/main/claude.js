@@ -87,7 +87,7 @@ const stopWork = message => Object.assign(new Error(message), { stop: true });
 async function ask({ model, prompt, schema, input, extra = NO_TOOLS, run = runClaude, ...options }) {
   const args = [
     "-p", "--model", model, "--safe-mode", "--strict-mcp-config", ...extra,
-    "--output-format", "stream-json", "--verbose", "--system-prompt", prompt, "--json-schema", JSON.stringify(schema),
+    "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--system-prompt", prompt, "--json-schema", JSON.stringify(schema),
   ];
   let reply;
   try {
@@ -112,7 +112,7 @@ const isRating = (rating, ids) =>
   rating && ids.has(rating.id) && Number.isInteger(rating.ease) && rating.ease >= 1 && rating.ease <= 10 &&
   typeof rating.ready === "boolean" && AI_RULES.includes(rating.ai_rule) && typeof rating.reason === "string";
 
-export async function rate(issues, { model = "haiku", signal, run } = {}) {
+export async function rate(issues, { model = "haiku", ...options } = {}) {
   const input = JSON.stringify(issues.map(issue => ({
     id: issue.id,
     title: issue.title.slice(0, 300),
@@ -120,7 +120,7 @@ export async function rate(issues, { model = "haiku", signal, run } = {}) {
     project_text_about_ai: issue.aiQuotes,
     needs_services: issue.needsServices,
   })));
-  const ratings = (await ask({ model, prompt: PROMPT, schema: SCHEMA, input, signal, run })).issues;
+  const ratings = (await ask({ model, prompt: PROMPT, schema: SCHEMA, input, ...options })).issues;
   const ids = new Set(issues.map(issue => issue.id));
   return (Array.isArray(ratings) ? ratings : []).filter(rating => isRating(rating, ids));
 }

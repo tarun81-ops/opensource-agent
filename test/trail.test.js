@@ -57,3 +57,16 @@ test("a very long run keeps its first and latest entries", () => {
 test("output is shown without colours or overwritten lines", () => {
   assert.equal(plain("\x1b[32mok\x1b[0m one\r\n10%\r50%\r100%\ndone\r"), "ok one\n100%\ndone\r");
 });
+
+test("it is always known what Claude is doing and how long nothing was heard", () => {
+  let time = 0;
+  const trail = new Trail("a/b#1", () => {}, () => time);
+  trail.step(1, "Writing");
+  time = 4000;
+  trail.claude({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "thinking" } } });
+  time = 19_000;
+  assert.deepEqual([trail.snapshot().doing, trail.snapshot().quiet], ["Claude is thinking", 15_000]);
+  trail.step(2, "Testing");
+  assert.deepEqual([trail.snapshot().doing, trail.snapshot().quiet], ["", 0]);
+  assert.ok(!("quiet" in trail.end()));
+});

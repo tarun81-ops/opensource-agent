@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -26,6 +26,21 @@ export async function git(cwd, ...args) {
   return stdout;
 }
 
+/** For slow git work: tells what git reports, and stops when almost nothing arrives for a minute. */
+export function follow(cwd, args, { signal, print } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(findProgram("git"), ["-c", "core.hooksPath=/dev/null", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", ...args], {
+      cwd, signal, windowsHide: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", text => {
+      stderr = (stderr + text).slice(-20_000);
+      print?.(text);
+    });
+    child.on("error", reject).on("close", code => code === 0 ? resolve() : reject(Object.assign(new Error("Git stopped"), { stderr })));
+  });
+}
+
 export class Workspace {
   #opening = new Map();
 
@@ -39,25 +54,25 @@ export class Workspace {
     return join(this.root, ...repo.split("/"));
   }
 
-  open(repo) {
+  open(repo, print) {
     if (!this.#opening.has(repo)) {
-      this.#opening.set(repo, this.#download(repo).finally(() => this.#opening.delete(repo)));
+      this.#opening.set(repo, this.#download(repo, print).finally(() => this.#opening.delete(repo)));
     }
     return this.#opening.get(repo);
   }
 
-  async #download(repo) {
+  async #download(repo, print) {
     const folder = this.folder(repo);
     if (existsSync(folder)) return folder;
     const partial = `${folder}~partial`;
     await mkdir(dirname(folder), { recursive: true });
     await rm(partial, { recursive: true, force: true });
     try {
-      await git(this.root, "clone", "--quiet", "--filter=blob:none", "--no-recurse-submodules", "--", this.address(repo), partial);
+      await follow(this.root, ["clone", "--progress", "--filter=blob:none", "--no-recurse-submodules", "--", this.address(repo), partial], { print });
       await rename(partial, folder);
     } catch (error) {
       await rm(partial, { recursive: true, force: true });
-      const reason = error.code === "ENOENT" ? "Git is not installed" : String(error.stderr ?? "").trim().split("\n").at(-1).slice(0, 200);
+      const reason = error.code === "ENOENT" ? "Git is not installed" : String(error.stderr ?? "").trim().split(/[\r\n]/).at(-1).slice(0, 200);
       throw new Error(`${repo} could not be downloaded. ${reason}`.trim());
     }
     return folder;
