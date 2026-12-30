@@ -22,11 +22,13 @@ function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: 
   git(source, "add", "-A");
   git(source, "commit", "-qm", "start");
   const copies = new Copies(join(root, "copies"), () => source);
-  const calls = [];
+  const calls = [], saved = new Set();
   const sandbox = {
     prepare: async () => ({ passed: installs.length ? installs.shift() : true, output: "No matching distribution" }),
     test: async (_, source, ___, removed) => { calls.push(["test", removed, readdirSync(source)]); return { passed: tests.shift(), output: "FAILED test_add" }; },
     remove: async () => calls.push(["remove"]),
+    reuse: async (_, key) => saved.has(key),
+    save: async (_, key) => saved.add(key),
   };
   const claude = {
     plan: async files => { calls.push(["plan", files]); return plan; },
@@ -276,6 +278,24 @@ test("when the kept parts fail the tests, the whole fix stays as it was", async 
   assert.match(result.fix.note, /tests fail/);
   assert.match((await copies.version("a/b", result.fix, "calc.py")).text, /a \+ b/);
   assert.match(git(copies.folder("a/b"), "rev-parse", "HEAD"), new RegExp(fix.commit));
+});
+
+test("a proven setup is used again for the next issue, and only for the same version and steps", async () => {
+  const { run, calls } = setup({ onSolve: repair, tests: [true, true, true, false, false], reviews: [{ ok: true, problems: [], title: "a", text: "b" }, { ok: true, problems: [], title: "a", text: "b" }] });
+  await run();
+  calls.length = 0;
+  assert.equal((await run()).status, "fixed");
+  assert.deepEqual(names(calls), ["fix", "test", "review", "remove"], "no plan, no install and no tests before the change");
+});
+
+test("only the newest saved setups are kept", async () => {
+  const calls = [];
+  const sandbox = new Sandbox(async args => {
+    calls.push(args);
+    return { code: 0, output: args[0] === "images" ? ["new", "b", "c", "d", "e"].map(key => `contributions-ready-${key}`).join("\n") : "" };
+  });
+  await sandbox.save("a", "new");
+  assert.deepEqual(calls.at(-1), ["image", "rm", "contributions-ready-d", "contributions-ready-e"]);
 });
 
 test("line endings stay as the project has them, also where git is set to change them", async () => {

@@ -4,7 +4,7 @@ import { childEnv } from "./claude.js";
 import { IMAGE, MAX_SERVICES, ranNothing, service } from "./kinds.js";
 import { findProgram } from "./programs.js";
 
-const LIMITS = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "4g", "--cpus", "2", "--pids-limit", "512"];
+const LIMITS = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "4g", "--pids-limit", "512"];
 // Installing system packages changes owners and users inside the container. The tests run without any of these rights.
 const FOR_INSTALL = ["DAC_OVERRIDE", "CHOWN", "FOWNER", "SETUID", "SETGID"].flatMap(right => ["--cap-add", right]);
 // The tests run as an ordinary user, as they do for the maintainers. The install gets the same home folder, so what it downloads is found again.
@@ -15,9 +15,13 @@ const AFTER_INSTALL = `chown -R ${USER}:${USER} /work ${HOME} && for folder in /
 const MINUTES = 15;
 const INSTALL_MINUTES = 30;
 const SERVICE_SECONDS = 120;
+const ANSWER_SECONDS = 60;
+const SAVED = "contributions-ready-";
+const MAX_SAVED = 3;
 const KEPT = 50_000;
 const NOT_RUNNING = "Docker is not running. Start Docker, then try again.";
-const COPY = "cp -rf --preserve=mode,links,timestamps /src/. /work/ && export SETUPTOOLS_SCM_PRETEND_VERSION=1.0.0 CI=true";
+const NO_ANSWER = "Docker does not answer. Open Docker Desktop, wait until it says it is running, then try again.";
+const COPY = "echo 'Copying the project into its container' && cp -rf --preserve=mode,links,timestamps /src/. /work/ && export SETUPTOOLS_SCM_PRETEND_VERSION=1.0.0 CI=true";
 
 export function shorten(text, size = 6000) {
   return text.length > size ? text.slice(-size) : text;
@@ -43,8 +47,25 @@ function docker(args, signal, print) {
 
 /** Runs a project's own code in Docker. It gets a read-only copy of the project and nothing else from this computer. */
 export class Sandbox {
-  constructor(run = docker, print) {
-    Object.assign(this, { run, print });
+  constructor(run = docker, print, step) {
+    Object.assign(this, { run, print, step });
+  }
+
+  /** Docker Desktop can accept a question while it starts and never answer it. */
+  async #ask(...args) {
+    const limit = AbortSignal.timeout(ANSWER_SECONDS * 1000);
+    try {
+      return await this.#docker(args, limit);
+    } catch (error) {
+      if (limit.aborted) throw stopWork(NO_ANSWER);
+      throw error;
+    }
+  }
+
+  async #ready() {
+    const { code, output } = await this.#ask("info", "--format", "{{.NCPU}}");
+    if (code !== 0) throw stopWork(NOT_RUNNING);
+    this.processors = Number(/^\d+$/m.exec(output)?.[0]) || 1;
   }
 
   async #docker(args, signal, print) {
@@ -59,10 +80,11 @@ export class Sandbox {
 
   async #start({ name, source, image, options = [], script, values = [], keep = false, minutes = MINUTES, signal }) {
     const container = `${name}-run`;
+    const processors = Math.min(this.processors ?? 1, Math.max(2, Math.floor((this.processors ?? 1) / 2)));
     const limit = AbortSignal.timeout(minutes * 60_000);
     // Not interruptible: Docker would still make the container after this side had stopped waiting for it.
     const made = await this.#docker([
-      "create", "--name", container, ...LIMITS, ...options, "--mount", `type=bind,src=${source},dst=/src,readonly`,
+      "create", "--name", container, ...LIMITS, "--cpus", String(processors), ...options, "--mount", `type=bind,src=${source},dst=/src,readonly`,
       "--workdir", "/work", "--env", `HOME=${HOME}`, image, "sh", "-c", script, "sh", ...values,
     ]);
     try {
@@ -81,8 +103,8 @@ export class Sandbox {
 
   async #pull(image, signal) {
     if ((await this.#docker(["image", "inspect", image], signal)).code === 0) return;
-    this.print?.(`Downloading ${image}. This happens only the first time.\n`);
-    const { code, output } = await this.#docker(["pull", "--quiet", image], signal);
+    this.step?.(`Downloading ${image}, only this first time`);
+    const { code, output } = await this.#docker(["pull", image], signal, this.print);
     if (code !== 0) throw stopWork(`Docker could not download ${image}. ${output.trim().slice(-200)}`);
   }
 
@@ -109,12 +131,16 @@ export class Sandbox {
   /** Installs what the project needs, with internet, and keeps the result as a local image. */
   async prepare(name, source, plan, signal) {
     if (!canRun(plan)) throw new Error("This kind of project cannot be tested here yet");
-    if ((await this.#docker(["info"], signal)).code !== 0) throw stopWork(NOT_RUNNING);
+    await this.#ready();
+    signal?.throwIfAborted();
     for (const image of [plan.image, ...(plan.services ?? []).map(item => item.image)]) await this.#pull(image, signal);
+    this.step?.("Installing what the tests need");
     await this.#docker(["rm", "-f", "-v", `${name}-run`]);
-    const result = await this.#start({ name, source, image: plan.image, options: FOR_INSTALL, script: `${BEFORE_INSTALL} && ${COPY} && ${plan.install || "true"} && ${AFTER_INSTALL}`, keep: true, minutes: INSTALL_MINUTES, signal });
+    const result = await this.#start({ name, source, image: plan.image, options: [...FOR_INSTALL, "--env", "npm_config_loglevel=http"], script: `${BEFORE_INSTALL} && ${COPY} && ${plan.install || "true"} && echo "Installed. Setting file rights for the tests" && ${AFTER_INSTALL}`, keep: true, minutes: INSTALL_MINUTES, signal });
     try {
       if (result.passed) {
+        this.step?.("Saving what was installed");
+        this.print?.("Docker shows no progress while it saves. A large project can take a few minutes.\nThe result is kept, so the next issue in this version of the project skips the install.\n");
         const { code, output } = await this.#docker(["commit", `${name}-run`, name]);
         if (code !== 0) throw stopWork(`Docker could not keep the test setup. ${output.trim().slice(-200)}`);
       }
@@ -136,11 +162,25 @@ export class Sandbox {
     }
   }
 
+  /** Keeps a proven setup for the next issue in the same version of the project, so it is not installed again. */
+  async save(name, key) {
+    await this.#docker(["tag", name, `${SAVED}${key}`]);
+    const { code, output } = await this.#docker(["images", "--filter", `reference=${SAVED}*`, "--format", "{{.Repository}}"]);
+    // Docker lists the newest first.
+    const old = code === 0 ? output.split("\n").filter(item => item.startsWith(SAVED) && item !== `${SAVED}${key}`).slice(MAX_SAVED - 1) : [];
+    if (old.length) await this.#docker(["image", "rm", ...old]);
+  }
+
+  async reuse(name, key) {
+    await this.#ready();
+    return (await this.#docker(["tag", `${SAVED}${key}`, name])).code === 0;
+  }
+
   /** Clears what a crash may have left behind. Only this app uses these names. */
   async clean() {
     const mine = /^contributions-[0-9a-f-]{36}(-run|-service-\d)?$/;
     const names = async (...args) => {
-      const { code, output } = await this.#docker(args);
+      const { code, output } = await this.#ask(...args);
       return code === 0 ? output.split("\n").filter(name => mine.test(name)) : [];
     };
     const containers = await names("ps", "-a", "--format", "{{.Names}}");

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { blocker } from "./kinds.js";
 import { canRun, shorten } from "./sandbox.js";
@@ -60,21 +60,30 @@ async function withExport(copies, repo, use) {
   }
 }
 
+/** The same version of a project with the same steps gives the same setup. */
+const setupKey = (repo, version, { image, install, test, services }) =>
+  createHash("sha256").update(JSON.stringify([repo, version, image, install, test, services])).digest("hex").slice(0, 32);
+
 const planName = (repo, part) => part ? `${repo}/${part}` : repo;
 const inPart = (part, plan) => part ? { ...plan, install: `cd "${part}" && ${plan.install || "true"}`, test: `cd "${part}" && ${plan.test}` } : plan;
 
 const branchOf = issue => `fix/issue-${issue.number}`;
 
 /** One agent understands and fixes the issue. It ends as fixed, or as stuck with the reason. */
-export async function solve({ issue, copies, sandbox, claude, plans, log, signal }) {
+export async function solve({ issue, copies, sandbox, claude, plans, log, print, signal }) {
   const { repo } = issue;
   const image = `contributions-${randomUUID()}`;
   const stuck = (problem, extra = {}) => ({ status: "stuck", fix: { problem, ...extra } });
   log("Getting a fresh copy", 0);
-  const folder = await copies.start(repo, branchOf(issue));
+  const folder = await copies.start(repo, branchOf(issue), signal, print);
   const inCopy = use => withExport(copies, repo, use);
-  const baseline = plan => inCopy(async source => {
-    log("Installing what the tests need", 0);
+  const version = await copies.head(repo);
+  const baseline = async plan => {
+    const key = setupKey(repo, version, plan);
+    if (canRun(plan) && await sandbox.reuse(image, key)) return void log("Using the setup saved from an earlier issue, already tested", 0);
+    return await install(plan) ?? void await sandbox.save(image, key);
+  };
+  const install = plan => inCopy(async source => {
     const ready = await sandbox.prepare(image, source, plan, signal);
     if (!ready.passed) return stuck("What the project needs could not be installed, so its tests cannot run.", { output: `$ ${plan.install}\n${ready.output}` });
     log("Running the tests before the change", 0);
@@ -175,10 +184,10 @@ export async function recheck({ issue, copies, sandbox, claude, plans, log, sign
   if (!plan?.test) return unchanged("The way to run this project's tests is no longer known, so the parts could not be checked on their own.");
   let done = false;
   try {
-    log("Installing what the tests need", 0);
+    log("Getting the project ready", 0);
     await copies.goTo(repo, branchOf(issue), fix.base);
-    const ready = await withExport(copies, repo, source => sandbox.prepare(image, source, plan, signal));
-    if (!ready.passed) return unchanged("What the project needs could not be installed, so the parts could not be checked on their own.");
+    const ready = await sandbox.reuse(image, setupKey(repo, fix.base, plan)) || (await withExport(copies, repo, source => sandbox.prepare(image, source, plan, signal))).passed;
+    if (!ready) return unchanged("What the project needs could not be installed, so the parts could not be checked on their own.");
     log("Leaving out the parts you rejected", 1);
     await copies.applyParts(repo, fix, keep);
     const change = await copies.change(repo);
