@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import { findProgram } from "./programs.js";
@@ -45,6 +45,30 @@ export class Copies extends Workspace {
     await git(folder, "remote", "set-head", "origin", "--auto");
     await this.goTo(repo, branch, "origin/HEAD");
     return folder;
+  }
+
+  /** Clears what Git and the app leave behind when the computer is switched off in the middle of something. */
+  async tidy() {
+    await mkdir(this.root, { recursive: true });
+    const inside = (folder, wanted) => readdir(folder, { withFileTypes: true }).then(found => found.filter(wanted).map(({ name }) => join(folder, name)), () => []);
+    const remove = paths => Promise.all(paths.map(path => rm(path, { recursive: true, force: true })));
+    await remove(await inside(this.root, ({ name }) => /^(export|index|patch)-\w{6}$/.test(name)));
+    for (const owner of await inside(this.root, entry => entry.isDirectory())) {
+      for (const folder of await inside(owner, entry => entry.isDirectory())) {
+        for (const place of [".git", ".git/refs/heads", ".git/refs/heads/fix"]) await remove(await inside(join(folder, place), entry => entry.isFile() && entry.name.endsWith(".lock")));
+      }
+    }
+  }
+
+  /** Whether the copy still holds this unfinished fix as it was left. */
+  async unfinished(repo, branch, base) {
+    const folder = this.folder(repo);
+    try {
+      await git(folder, "status", "--porcelain");
+      return (await git(folder, "symbolic-ref", "HEAD")).trim() === `refs/heads/${branch}` && await this.head(repo) === base;
+    } catch {
+      return false;
+    }
   }
 
   async head(repo) {
