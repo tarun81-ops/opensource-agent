@@ -12,7 +12,7 @@ const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "u
 const issue = { id: "a/b#7", repo: "a/b", number: 7, title: "add() subtracts", body: "`add` in `calc.py` returns the wrong sum", ease: 9, guide: null };
 const plan = { possible: true, image: "python:3.13-slim", install: "true", test: "python -m unittest" };
 
-function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra, hint, onTest } = {}) {
+function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra, hint, onTest, ease = 9 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "solver-"));
   const source = join(root, "source");
   mkdirSync(source);
@@ -36,7 +36,7 @@ function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: 
     review: async request => { calls.push(["review", request]); return reviews.shift(); },
   };
   const plans = {};
-  return { root, copies, calls, plans, run: () => solve({ issue: { ...issue, hint }, copies, sandbox, claude, plans, log: () => {} }),
+  return { root, copies, calls, plans, run: () => solve({ issue: { ...issue, hint, ease }, copies, sandbox, claude, plans, log: () => {} }),
     again: (fix, keep) => recheck({ issue: { ...issue, fix, keep }, copies, sandbox, claude, plans, log: () => {} }) };
 }
 const repair = folder => writeFileSync(join(folder, "calc.py"), "def add(a, b):\n    return a + b\n");
@@ -72,6 +72,16 @@ test("failing tests go back to the Solver twice, then it stops", async () => {
   assert.match(attempts[1].problems, /FAILED test_add/);
   assert.equal(attempts[1].session, attempts[0].session);
   assert.ok(!names(calls).includes("review"));
+});
+
+test("only a hard issue starts with the whole project", async () => {
+  for (const [ease, known] of [[9, undefined], [2, { whole: { "calc.py": "def add(a, b):\n    return a - b\n" } }]]) {
+    const { run, calls } = setup({ onSolve: repair, ease });
+    assert.equal((await run()).status, "fixed");
+    const [, request] = calls.find(([name]) => name === "fix");
+    assert.deepEqual(request.known, known);
+    assert.equal(Boolean(request.thorough), ease === 2);
+  }
 });
 
 test("a hint is used to find the code and the way to test it", async () => {
@@ -235,7 +245,7 @@ test("project files that point outside are not sent to Claude", async () => {
 
 test("harder issues get more requests, and the hardest a stronger model", () => {
   assert.deepEqual([9, 5, 2].map(ease => effort({ ease })), [
-    { model: "sonnet", requests: 20 }, { model: "sonnet", requests: 40 }, { model: "opus", requests: 60 }]);
+    { model: "sonnet", requests: 20 }, { model: "sonnet", requests: 40 }, { model: "opus", requests: 100, thorough: true }]);
 });
 
 test("the search uses names and errors from the issue, not ordinary words", () => {

@@ -31,6 +31,8 @@ const POLICY = [
 ].join("; ");
 
 const run = promisify(execFile);
+// Many models on OpenRouter remember much less than Claude, so they get a shorter overview of a project.
+const SMALL_ROOM = 80_000;
 let window, account, store, workspace, copies, terminals, pause, checking, solving, job, leaving, trail, lockTimer, sending;
 let locked = true;
 let lastUsed = 0;
@@ -164,7 +166,7 @@ async function work() {
         trail.step(stage, text);
         say(`${name}: ${text}`);
       };
-      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: tellStep, print: text => trail?.print(text) });
+      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: tellStep, print: text => trail?.print(text), ...(through && { room: SMALL_ROOM }) });
       const kept = trail.end();
       log(before, kept, result.status);
       store.updateIssue(id, { ...result, fix: { ...result.fix, trail: kept, by: through?.model } });

@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import { blocker } from "./kinds.js";
 import { canRun, shorten } from "./sandbox.js";
 import { besides, findPart, partOf, setupFiles } from "./parts.js";
+import { study } from "./study.js";
 
 const RETRIES = 2;
 const PLAN_RETRIES = 2;
@@ -11,10 +12,11 @@ const AUTOMATION = /^(\.github\/(workflows|actions)\/|\.gitlab-ci|\.circleci\/|\
 const TEST_SETUP = /(^|\/)(conftest\.py|pytest\.ini|tox\.ini|noxfile\.py|setup\.cfg|pyproject\.toml|package\.json|Makefile|pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle-wrapper\.properties|gradlew|Cargo\.toml|Gemfile|Rakefile|\.rspec|composer\.json|phpunit\.xml(\.dist)?|[^/]+\.(csproj|fsproj|slnx?|runsettings)|Directory\.Build\.(props|targets)|mix\.exs|CMakeLists\.txt|(jest|vitest|vite|playwright|karma|babel)\.config\.\w+|\.mocharc\.\w+)$/;
 const MAX_FILES = 15;
 const MAX_CHANGE = 60_000;
+const ROOM = 240_000;
 
 export function effort({ ease }) {
   if (ease >= 8) return { model: "sonnet", requests: 20 };
-  return ease >= 4 ? { model: "sonnet", requests: 40 } : { model: "opus", requests: 60 };
+  return ease >= 4 ? { model: "sonnet", requests: 40 } : { model: "opus", requests: 100, thorough: true };
 }
 
 /** Names that are likely to appear in the code, so the Solver does not have to look for a place to start. */
@@ -76,7 +78,7 @@ const unproven = (tracked, files, part) => {
 const branchOf = issue => `fix/issue-${issue.number}`;
 
 /** One agent understands and fixes the issue. It ends as fixed, or as stuck with the reason. */
-export async function solve({ issue, copies, sandbox, claude, plans, log, print, signal }) {
+export async function solve({ issue, copies, sandbox, claude, plans, log, print, signal, room = ROOM }) {
   const { repo } = issue;
   const image = `contributions-${randomUUID()}`;
   const stuck = (problem, extra = {}) => ({ status: "stuck", fix: { problem, ...extra } });
@@ -145,14 +147,16 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
     let { plan, ...failed } = await settle(tracked, part);
     if (!plan) return failed;
 
-    const { model, requests } = effort(issue);
+    const { model, requests, thorough } = effort(issue);
     const session = randomUUID();
     const places = shorten(found.slice(0, 40).map(line => line.slice(0, 200)).join("\n"));
     const guide = issue.guide ? (await copies.read(repo, issue.guide).catch(() => ({ text: "" }))).text.slice(0, 6000) : "";
+    if (thorough) log("Going through the whole project first, because this issue is hard", 1);
+    const known = thorough ? await study(copies, repo, part, room) : undefined;
     let problems = "", reason = "";
     for (let attempt = 0; attempt <= RETRIES; attempt++) {
       log(attempt ? `Correcting the fix, try ${attempt} of ${RETRIES}` : "Reading the code and writing a fix", 1);
-      const answer = await claude.fix({ issue, folder, session, model, requests, places, guide, tests: plan.test, problems });
+      const answer = await claude.fix({ issue, folder, session, model, requests, places, guide, tests: plan.test, problems, thorough, known });
       const change = await copies.change(repo);
       if (!answer.solved) return stuck(`Claude could not solve it. ${answer.summary}`, { cause: answer.cause });
 

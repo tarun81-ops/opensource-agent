@@ -47,6 +47,16 @@ test("the Solver is confined to the project and keeps one conversation across re
   assert.ok(calls[1].args.includes("--resume"));
 });
 
+test("a hard fix is told to know the whole project first, also when it is corrected", async () => {
+  const calls = [];
+  const run = async (args, input, options) => { calls.push({ prompt: args[args.indexOf("--system-prompt") + 1], input, options }); return { stdout: JSON.stringify({ structured_output: {} }) }; };
+  const request = { issue: { title: "t", body: "b" }, folder: "/copy", session: "s", model: "opus", requests: 100, thorough: true, known: { map: "a.py" } };
+  await fix(request, { run });
+  await fix({ ...request, problems: "FAILED" }, { run });
+  assert.equal(JSON.parse(calls[0].input).map, "a.py");
+  assert.ok(calls.every(({ prompt, options }) => /know the whole project/.test(prompt) && !/only the parts that matter/.test(prompt) && options.minutes > 40));
+});
+
 test("a hint reaches Claude as the person's own words, apart from the issue text", async () => {
   const calls = [];
   const run = async (args, input) => { calls.push({ prompt: args[args.indexOf("--system-prompt") + 1], input: JSON.parse(input) }); return { stdout: JSON.stringify({ structured_output: {} }) }; };

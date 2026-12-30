@@ -22,7 +22,7 @@ export function service({ image, settings = [] }) {
 }
 
 export const PROJECT = /^(package\.json|pyproject\.toml|setup\.py|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|Gemfile|composer\.json|mix\.exs|pubspec\.yaml|Package\.swift|stack\.yaml|cabal\.project|cpanfile|Makefile\.PL|[^/]+\.(csproj|fsproj|sln|slnx|gemspec|cabal))$/;
-const CODE = /\.(py|[cm]?[jt]sx?|vue|svelte|go|rs|java|kts?|scala|rb|php|cs|fs|vb|c|cc|cpp|h|hpp|exs?|erl|dart|swift|p[lm]|hs|jl|lua|r|sh|zig|nim|clj|ml)$/i;
+export const CODE = /\.(py|[cm]?[jt]sx?|vue|svelte|go|rs|java|kts?|scala|rb|php|cs|fs|vb|c|cc|cpp|h|hpp|exs?|erl|dart|swift|p[lm]|hs|jl|lua|r|sh|zig|nim|clj|ml)$/i;
 
 /** Why a project's tests can never run in a Linux container. Read from the file names alone, so it costs nothing. */
 export function blocker(paths, part = "") {

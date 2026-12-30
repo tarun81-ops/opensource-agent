@@ -152,9 +152,15 @@ export function plan({ folder, files, hint, tries = [] }, options) {
   return ask({ ...options, model: tries.length ? "sonnet" : "haiku", prompt: PLAN_PROMPT, schema: PLAN, input: JSON.stringify({ folder, files, hint, earlier_tries: tries }) });
 }
 
-const FIX_PROMPT = [
+const QUICK = "First understand it: start from the places given, follow the code from there, and read only the parts that matter. Know the cause before you change anything.";
+const THOROUGH = [
+  "This issue is hard, so know the whole project before you change anything.",
+  "project holds every source file when it is small: read all of it. For a larger project, map lists the source files with what they define: go through the whole map first and decide which parts are connected with the issue. Folders that it only counts are there to be searched too.",
+  "Then read each of those parts, the code that calls them, and their tests. Compare the possible causes, and be sure of the right one and of everything the fix affects before the first edit.",
+].join(" ");
+const fixPrompt = thorough => [
   "You fix one GitHub issue in the project in the current folder.",
-  "First understand it: start from the places given, follow the code from there, and read only the parts that matter. Know the cause before you change anything.",
+  thorough ? THOROUGH : QUICK,
   "Then make the smallest change that fixes the cause, in the style of the surrounding code, and add or update a test for it where the project has tests.",
   "Add a comment only when the code cannot explain itself. Never describe what a line does or narrate the change. Leave existing comments alone unless the fix makes them wrong.",
   "Never weaken, skip or delete a test to make it pass. Do not change unrelated code, dependencies, automation files or how the tests are set up.",
@@ -165,16 +171,16 @@ const FIX_PROMPT = [
 ].join(" ");
 const FIX = object({ solved: flag, cause: text, summary: text });
 
-export async function fix({ issue, folder, session, model, requests, places, guide, tests, problems }, options) {
+export async function fix({ issue, folder, session, model, requests, places, guide, tests, problems, thorough, known }, options) {
   const input = problems
     ? `The app checked your change and found this. Correct it.\n\n${problems}`
-    : JSON.stringify({ title: issue.title, text: issue.body.slice(0, 12_000), hint: issue.hint, places_to_start: places, contribution_guide: guide, test_command: tests });
+    : JSON.stringify({ title: issue.title, text: issue.body.slice(0, 12_000), hint: issue.hint, places_to_start: places, contribution_guide: guide, test_command: tests, project: known?.whole, map: known?.map });
   const extra = [
     "--restricted", "--tools", "Read,Grep,Glob,Edit,Write", "--permission-mode", "acceptEdits",
     "--max-turns", String(requests), problems ? "--resume" : "--session-id", session,
   ];
   try {
-    return await ask({ ...options, model, prompt: FIX_PROMPT, schema: FIX, input, extra, folder, minutes: 40 });
+    return await ask({ ...options, model, prompt: fixPrompt(thorough), schema: FIX, input, extra, folder, minutes: thorough ? 75 : 40 });
   } catch (error) {
     if (!error.stop) error.message = `Claude used its ${requests} requests without finishing.`;
     throw error;

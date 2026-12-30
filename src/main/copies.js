@@ -24,6 +24,13 @@ function readPart(raw) {
   });
 }
 
+// The line that starts a function, class or type in the usual languages, and a plain C function.
+const DEFINITION = [
+  "^[[:space:]]*((export|default|declare|public|private|protected|internal|static|async|abstract|final|pub(\\([a-z]+\\))?|unsafe|override|open|sealed|data|partial|inline|virtual|suspend|const)[[:space:]]+)*(function|class|interface|enum|struct|trait|impl|def|defp|defmodule|fn|func|fun|type|module|namespace|protocol|object|record|sub)[[:space:]*(]+[A-Za-z_$]",
+  "^export[[:space:]]+(default[[:space:]]+)?(const|let|var|async)[[:space:]]",
+  "^[A-Za-z_][A-Za-z0-9_]*[[:space:]*]+[A-Za-z_][A-Za-z0-9_ *]*\\([^;]*$",
+];
+
 /** The Solver's own clones, kept apart from the ones the person edits. Each fix is a branch. */
 export class Copies extends Workspace {
   async start(repo, branch, signal, print) {
@@ -151,5 +158,24 @@ export class Copies extends Workspace {
   places(repo, words) {
     if (!words.length) return "";
     return git(this.folder(repo), "grep", "-nIF", "--max-count=3", ...words.flatMap(word => ["-e", word])).catch(() => "");
+  }
+
+  /** Every ordinary file with its size in bytes. */
+  async sizes(repo) {
+    return list(await git(this.folder(repo), "ls-tree", "-r", "-l", "-z", "HEAD")).flatMap(line => {
+      const [, size, path] = /^100\d+ blob \w+ +(\d+)\t(.+)$/s.exec(line) ?? [];
+      return path ? [{ path, size: Number(size) }] : [];
+    });
+  }
+
+  /** What each file defines, by path. */
+  async definitions(repo) {
+    const found = new Map();
+    const text = await git(this.folder(repo), "grep", "-zIE", "--max-count=60", ...DEFINITION.flatMap(pattern => ["-e", pattern])).catch(() => "");
+    for (const line of text.split("\n")) {
+      const [path, defined] = line.split("\0");
+      if (defined) found.get(path)?.push(defined) ?? found.set(path, [defined]);
+    }
+    return found;
   }
 }
