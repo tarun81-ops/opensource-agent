@@ -99,7 +99,7 @@ function router() {
 const MAX_HINT = 2000;
 const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint", "halt"];
 const snapshot = () => ({
-  repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "" })),
+  repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "", counts: store.counts[name] })),
   issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress) })),
   checking: Boolean(pause), lives: [...fixes.values()].flatMap(({ trail }) => trail ? [trail.snapshot()] : []), message, failed, settings: store.settings, name: account.name,
   ai: { use: store.ai.use, model: store.ai.model, hasKey: Boolean(store.ai.key) },
@@ -113,17 +113,38 @@ function say(text, isError = false) {
   refresh();
 }
 
-async function start() {
-  if (pause) return;
-  if (!store.repos.length) return say("Add a repo first", true);
+/** The projects that wait to be checked, with what to say before their check. */
+const due = new Map();
+function check(repos, before = "") {
+  for (const repo of repos) due.set(repo, before);
+  checking ??= (async () => {
+    while (due.size) {
+      const now = new Map(due);
+      due.clear();
+      await start(now);
+    }
+    checking = undefined;
+  })();
+}
+
+async function start(repos) {
   const control = pause = new AbortController();
-  say("Starting");
+  say([...repos.values()][0] || "Starting");
   const through = router();
   const spending = new Spending(through?.prices), began = Date.now();
   try {
-    const github = new GitHub({ token: await githubToken(), signal: control.signal, fetch: net.fetch });
+    const github = new GitHub({
+      token: await githubToken(), signal: control.signal, fetch: net.fetch,
+      wait: async ms => {
+        const seconds = Math.ceil(ms / 1000);
+        say(`GitHub allows only a few questions a minute. Going on in ${seconds} ${seconds === 1 ? "second" : "seconds"}`);
+        await wait(ms, undefined, { signal: control.signal });
+        say("Reading more from GitHub");
+      },
+    });
     await checkRepos({
-      store, log: say, signal: control.signal,
+      store, repos: [...repos.keys()].filter(repo => store.repos.includes(repo)),
+      log: text => say(`${[...repos.values()].filter(Boolean).join(" ")} ${text}`.trim()), signal: control.signal,
       collect: repo => collect(github, repo),
       rate: issues => claude.rate(issues, { signal: control.signal, router: through, watch: event => spending.add(event) }),
     });
@@ -301,6 +322,8 @@ function unlock(key) {
   if (opened) {
     chats = openChats();
     work(true);
+    const unchecked = store.repos.filter(repo => !store.counts[repo]);
+    if (unchecked.length) check(unchecked);
   }
   refresh();
 }
@@ -366,8 +389,8 @@ const actions = {
     const found = await github.original(repo).catch(() => ({ name: repo, fork: false }));
     if (!found) throw new Error(`GitHub has no public project ${repo}`);
     store.addRepo(found.name);
+    check([known(found.name)], found.fork ? `${repo} is a copy of ${found.name}, so ${found.name} was added. That is where the issues are.` : `${found.name} was added.`);
     refresh();
-    return found.fork ? { copy: repo, name: found.name } : null;
   },
   removeRepo(repo) {
     if (store.issues.some(issue => issue.repo === known(repo) && issue.status === "solving")) throw new Error("Pause the work first");
@@ -377,9 +400,11 @@ const actions = {
     refresh();
   },
   start() {
-    checking ??= start().finally(() => { checking = undefined; });
+    if (!store.repos.length) return say("Add a repo first", true);
+    check(store.repos);
   },
   pause() {
+    due.clear();
     pause?.abort();
   },
   pauseFix(id) {

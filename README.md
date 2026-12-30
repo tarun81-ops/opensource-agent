@@ -1,6 +1,6 @@
 # Contributions
 
-A desktop code editor for open source contributions. Add GitHub projects, press "Check for new issues", and it sorts their open issues into "ready to fix" and "needs discussion", easiest first. Projects that ban AI are flagged.
+A desktop code editor for open source contributions. Add a GitHub project, and it reads its open issues by itself and sorts them into "ready to fix" and "needs discussion", easiest first. Issues that already have someone or a pull request are left out, and the app says how many. "Check for new issues" looks again. Projects that ban AI are flagged.
 
 For an issue that is ready, it can write the fix: Claude Code reads the code and changes a private copy, the project's own tests run in Docker, and a second model checks the change. You see it only if all of that passed. Then you keep or reject each part. If you reject some, the tests and the check run again on what is left. For a hard issue, Claude first goes through the whole project: all of it when it is small, otherwise a map of every file and what it defines, and then every part connected with the issue. If the computer or the app stops in the middle of a fix, the app goes on where it was the next time you open it, once Docker runs. A fix that you paused waits for you. In a repo with several projects, the app finds the one the issue is about and tests that. If the fix turns out to belong to another one, that one is tested instead. If installing it fails, Claude gets the error and corrects the commands, twice at most.
 

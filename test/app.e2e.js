@@ -36,7 +36,6 @@ await check(async () => {
   await page.getByText("Use a GitHub link or owner/name").waitFor();
   await field("GitHub project").fill("https://github.com/pallets/click");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Check for new issues" }).click();
   await page.getByText("Claude Code is not signed in").waitFor({ timeout: 90_000 });
   await nav("Issues");
   assert.ok(await page.locator("#issue-list li").count() > 0, "issues stay visible when Claude is signed out");
@@ -45,6 +44,10 @@ await check(async () => {
   await nav("Home");
   await page.getByRole("button", { name: "Check for new issues" }).click();
   await page.getByText(/issues are ready to fix/).waitFor({ timeout: 90_000 });
+  await nav("Issues");
+  await page.locator("#issues-lead", { hasText: /\d+ issues? here\. GitHub has \d+ open: \d+ already/ }).waitFor();
+  await page.locator("#check", { hasText: "Check for new issues" }).waitFor();
+  await nav("Home");
   await shot("04-home");
 
   await page.keyboard.press("Control+l");

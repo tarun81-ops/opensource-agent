@@ -161,8 +161,18 @@ export async function register() {
   await page.getByRole("button", { name: "Open the app" }).click();
 }
 
+/** Adding a project checks its issues, without pressing anything else. */
+export async function checked() {
+  const end = Date.now() + 90_000;
+  while (await page.evaluate(() => window.contributions.state().then(({ checking }) => checking))) {
+    assert.ok(Date.now() < end, "the check takes too long");
+    await page.waitForTimeout(200);
+  }
+}
+
 export async function addProject(repo = "pallets/click") {
   await field("GitHub project").fill(`https://github.com/${repo}`);
   await page.keyboard.press("Enter");
-  await page.getByText("Project added.").waitFor();
+  await page.getByText(`${repo} was added.`).first().waitFor();
+  await checked();
 }

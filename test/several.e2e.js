@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 
 process.env.SLOW = "1";
-const { addProject, check, claude, nav, page, register, shot } = await import("./app-window.js");
+const { addProject, check, checked, claude, nav, page, register, shot } = await import("./app-window.js");
 const REPOS = ["pallets/click", "pytest-dev/pluggy", "pallets/jinja"];
 const states = () => page.evaluate(() => window.contributions.state().then(({ issues, lives }) => ({
   busy: Object.fromEntries(issues.filter(({ status }) => ["solving", "waiting", "fixed", "stuck"].includes(status)).map(({ repo, status }) => [repo, status])), lives: lives.map(({ id }) => id.split("#")[0]).sort(),
@@ -19,8 +19,8 @@ await check(async () => {
     await page.keyboard.press("Enter");
     await page.locator("#projects").getByText(repo).waitFor();
   }
+  await checked();
   await nav("Home");
-  await page.getByRole("button", { name: "Check for new issues" }).click();
   await page.getByText(/issues are ready to fix/).waitFor({ timeout: 90_000 });
   await nav("Settings");
   await page.getByLabel("Projects at the same time").selectOption("2");

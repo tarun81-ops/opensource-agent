@@ -15,7 +15,6 @@ await check(async () => {
   await register();
   claude(true);
   await addProject();
-  await window.page.getByRole("button", { name: "Check for new issues" }).click();
   await window.page.getByText(/issues are ready to fix/).waitFor({ timeout: 90_000 });
   await nav("Issues");
   await window.page.locator("#issue-list").getByRole("button", { name: "Open" }).first().click();

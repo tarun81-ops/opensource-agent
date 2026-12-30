@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addProject, app, check, home, nav, page, PASSWORD, register, shot, terminalShows, unlock } from "./app-window.js";
+import { addProject, app, check, home, nav, openApp, page, PASSWORD, register, shot, terminalShows, unlock } from "./app-window.js";
 
 const folder = join(home, "Contributions/pallets/click");
 const row = name => page.locator("#tree").getByRole("button", { name, exact: true });
@@ -159,5 +159,17 @@ await check(async () => {
   await command("reset layout");
   assert.ok(await place("#side") < await place("#editor"));
   assert.equal(await width("#side"), side);
+
+  // A project whose first check was cut off is checked when the app opens again.
+  await nav("Issues");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await page.locator("#repo").fill("pytest-dev/pluggy");
+  await page.keyboard.press("Enter");
+  await page.getByText("pytest-dev/pluggy was added.").first().waitFor();
+  await app.close();
+  await openApp();
+  await unlock(PASSWORD);
+  await nav("Issues");
+  await page.locator("#projects li", { hasText: "pytest-dev/pluggy" }).getByText(/GitHub has \d+ open/).waitFor({ timeout: 60_000 });
 });
 console.log("Explorer test passed");

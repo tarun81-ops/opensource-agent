@@ -8,7 +8,6 @@ await check(async () => {
   await register();
   claude(true);
   await addProject();
-  await page.getByRole("button", { name: "Check for new issues" }).click();
   await page.getByText(/issues are ready to fix/).waitFor({ timeout: 90_000 });
 
   const openIssue = async index => {
