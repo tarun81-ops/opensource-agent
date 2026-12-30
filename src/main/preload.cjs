@@ -4,6 +4,7 @@ const ACTIONS = [
   "state", "addRepo", "removeRepo", "start", "pause", "setSkipped", "viewIssue", "fixIssue", "openProject", "files",
   "readFile", "saveFile", "createEntry", "renameEntry", "trashEntry", "showEntry", "openTerminal", "typeInTerminal", "resizeTerminal", "search", "fixParts", "keepParts", "discardFix",
   "account", "register", "signIn", "recover", "startAgain", "lock", "setSetting", "changePassword", "newCode", "toolStatus",
+  "pulls", "sendFix", "viewPull", "usage", "models", "setAi", "forgetKey", "viewSite",
 ];
 const EVENTS = ["state", "live", "terminal", "terminalClosed", "locking", "locked"];
 

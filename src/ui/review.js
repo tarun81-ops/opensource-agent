@@ -1,5 +1,5 @@
 import { pastView } from "./live.js";
-import { $, api, attempt, button, copy, make, redraw } from "./dom.js";
+import { $, api, attempt, button, make, redraw } from "./dom.js";
 
 let commit = null, parts = null;
 const rejected = new Set(), decided = new Set();
@@ -43,28 +43,25 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
   }
   const redo = () => drawReview(issue, false, { go, openProject, keptOpen });
   const keep = parts?.filter(part => !rejected.has(part.id)).map(part => part.id) ?? [];
-  const actions = fix.approved
-    ? [button("Open project", () => openProject(repo)), button("Set aside", () => attempt(() => api.setSkipped(id, true)), "plain", { title: "Frees this project for its next fix. You can bring it back later." })]
+  const aside = button("Set aside", () => attempt(() => api.setSkipped(id, true)), "plain", { title: "Frees this project for its next fix. You can bring it back later." });
+  const actions = fix.pull ? [button(`View pull request #${fix.pull.number}`, () => attempt(() => api.viewPull(repo, fix.pull.number)), "primary"), button("Open project", () => openProject(repo))]
+    : fix.approved ? [button("Write the pull request", () => go("send", id), "primary"), button("Open project", () => openProject(repo)), aside]
     : [
       button(rejected.size ? "Test the parts I kept" : "Approve fix", () => attempt(() => api.keepParts(id, keep)), "primary", { key: "approve", disabled: !keep.length }),
       button("Open project", () => openProject(repo)),
       button("Discard fix", () => { if (confirm("Discard this fix? The issue goes back to the list.")) attempt(() => api.discardFix(id)); }, "plain"),
     ];
-  const text = `${fix.title}\n\n${fix.text}`;
   redraw($("review"),
     button("Back to home", () => go("home"), "link"),
     make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, issue.title), make("p", { className: "lead" }, `${repo} #${issue.number}`))),
-    gone && make("p", { className: "notice" }, "This issue has since been closed or taken by someone else."),
+    gone && !fix.pull && make("p", { className: "notice" }, "This issue has since been closed or taken by someone else."),
     fix.note && make("p", { className: "notice", attributes: { role: "alert" } }, fix.note),
     make("p", { className: "say" }, fix.summary),
     fix.rejected && make("p", { className: "quiet" }, `You left out ${fix.rejected === 1 ? "1 part" : `${fix.rejected} parts`} of the first version, so this summary may mention more than is here.`),
     ...(parts ? parts.map(part => fix.approved ? make("article", { className: "part" }, make("header", {}, make("span", { className: "path" }, part.path)), lines(part)) : partBox(part, redo)) : [make("p", { className: "quiet" }, "Loading the changes")]),
-    make("ul", { className: "facts" }, fact("Tests passed", "The project’s own tests, with no internet"), fact("Second check passed", "Another model read the change"), fact("AI use is stated", "It is in the pull request text")),
+    make("ul", { className: "facts" }, fact("Tests passed", "The project’s own tests, with no internet"), fact("Second check passed", fix.by ? `${fix.by} read the change again, without its own notes` : "Another model read the change"), fact("AI use is stated", "It is in the pull request text")),
     fix.trail && keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)),
-    fix.approved && make("h2", {}, "Pull request text"),
-    fix.approved && make("div", { className: "sheet pad report" }, text),
-    fix.approved && make("div", { className: "actions" }, button("Copy text", event => attempt(() => copy(event.target, text)))),
     make("div", { className: "actions" }, ...actions),
-    make("p", { className: "quiet" }, fix.approved ? "The fix is kept on this computer. Opening the pull request from the app comes in a later version."
+    make("p", { className: "quiet" }, fix.pull ? "The pull request is open. Replies from the maintainers show on the Pull requests page." : fix.approved ? "The fix is kept on this computer. You can read and change the text before anything is sent to GitHub."
       : rejected.size ? "The tests and the final check run again with only the parts you keep." : "Approving keeps the fix on this computer. Nothing is posted to GitHub."));
 }

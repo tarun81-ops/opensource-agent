@@ -17,6 +17,8 @@
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
     <symbol id="i-issues" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.5"/></symbol>
     <symbol id="i-workspace" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></symbol>
+    <symbol id="i-pulls" viewBox="0 0 24 24"><circle cx="6.5" cy="6" r="2.3"/><circle cx="6.5" cy="18" r="2.3"/><circle cx="17.5" cy="18" r="2.3"/><path d="M6.5 8.3v7.4M17.5 15.7V10a4 4 0 0 0-4-4H11M13.5 3.5L11 6l2.5 2.5"/></symbol>
+    <symbol id="i-usage" viewBox="0 0 24 24"><path d="M5 20v-7M12 20V4M19 20v-10"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.5"/><circle cx="8" cy="16" r="2.5"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
     <symbol id="i-new-file" viewBox="0 0 24 24"><path d="M18 11V7l-4-4H6v18h6M14 3v4h4M17 15v6M14 18h6"/></symbol>
@@ -90,6 +92,8 @@
     <button data-page="home" title="Home"><svg aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
     <button data-page="issues" title="Issues"><svg aria-hidden="true"><use href="#i-issues"/></svg><span>Issues</span></button>
     <button data-page="workspace" title="Workspace"><svg aria-hidden="true"><use href="#i-workspace"/></svg><span>Workspace</span></button>
+    <button data-page="pulls" title="Pull requests"><svg aria-hidden="true"><use href="#i-pulls"/></svg><span>Pull requests</span></button>
+    <button data-page="usage" title="Usage"><svg aria-hidden="true"><use href="#i-usage"/></svg><span>Usage</span></button>
     <span class="gap"></span>
     <button data-page="settings" title="Settings"><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
     <button id="lock" title="Lock (Ctrl + L)"><svg aria-hidden="true"><use href="#i-lock"/></svg><span>Lock</span></button>
@@ -113,6 +117,16 @@
 
     <section id="issue" class="page" hidden></section>
     <section id="review" class="page" hidden></section>
+
+    <section id="pulls" class="page" hidden>
+      <header><div><h1 tabindex="-1">Pull requests</h1><p id="pulls-lead" class="lead" role="status"></p></div><button id="pulls-refresh" class="outline">Refresh</button></header>
+      <div id="pulls-body"></div>
+    </section>
+    <section id="send" class="page" hidden></section>
+    <section id="usage" class="page" hidden>
+      <header><div><h1 tabindex="-1">Usage</h1><p id="usage-lead" class="lead"></p></div></header>
+      <div id="usage-body"></div>
+    </section>
 
     <section id="workspace" hidden>
       <header>
@@ -169,6 +183,19 @@
 
     <section id="settings" class="page" hidden>
       <header><h1 tabindex="-1">Settings</h1></header>
+      <h2>AI model</h2>
+      <div class="sheet" role="radiogroup" aria-label="AI model">
+        <label class="option"><input type="radio" name="ai" id="use-claude"><span class="words"><strong>Claude login</strong><span class="quiet">Your own Claude plan. The best results.</span></span></label>
+        <label class="option"><input type="radio" name="ai" id="use-openrouter"><span class="words"><strong>OpenRouter key</strong><span class="quiet">Open source and other models, some of them free. The rest use your OpenRouter credits.</span></span></label>
+        <form id="router" hidden>
+          <label>API key <input id="router-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-…" aria-describedby="key-state"></label>
+          <p id="key-state" class="quiet"></p>
+          <div class="model"><button type="button" id="model" class="outline"></button><span id="model-price" class="quiet"></span></div>
+          <p class="quiet">Claude Code still does the work, but it is made for Claude. Other models may finish fewer fixes.</p>
+          <p class="error" role="alert"></p>
+          <div class="actions"><button type="submit" class="primary">Save and use OpenRouter</button><button type="button" id="get-key" class="outline">Get a key</button><button type="button" id="forget-key" class="plain" hidden>Remove key</button></div>
+        </form>
+      </div>
       <h2>Security</h2>
       <ul class="sheet">
         <li><div class="words"><strong>Password</strong><span class="quiet">Asked for when the app opens and after it locks</span></div><button id="change-password" class="outline">Change</button></li>

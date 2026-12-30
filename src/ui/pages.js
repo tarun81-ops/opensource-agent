@@ -1,6 +1,9 @@
+import { drawAi, setUpAi } from "./ai.js";
 import { $, api, attempt, button, copy, make, onSubmit, redraw, row, sheet, tag, tell } from "./dom.js";
 import { keepPlace, liveView, pastView, STAGES, updateLive } from "./live.js";
+import { drawPulls, drawSend } from "./pulls.js";
 import { drawReview } from "./review.js";
+import { drawUsage } from "./usage.js";
 
 const ASK = "Hi, I would like to work on this issue. I plan to use an AI tool (Claude Code) to help write the change, and I will review and test it myself. Is it OK if I take it?";
 const SHOWN = 30;
@@ -18,17 +21,17 @@ const GROUPS = [
   ["aside", "Set aside", ["check_ai_rule", "by_hand", "skipped"]],
 ];
 const LABELS = {
-  fixed: ["Fix ready", "good"], solving: ["Working", "warm"], waiting: ["Next in line", "warm"], stuck: ["No fix this time", "bad"],
+  fixed: ["Fix ready", "good"], sent: ["Pull request open", "good"], solving: ["Working", "warm"], waiting: ["Next in line", "warm"], stuck: ["No fix this time", "bad"],
   unrated: ["Not rated"], discuss: ["Needs discussion"], by_hand: ["AI not allowed", "bad"], check_ai_rule: ["AI rule unclear", "warm"], skipped: ["Set aside"],
 };
-const NAV = { issue: "issues", review: "issues" };
+const NAV = { issue: "issues", review: "issues", send: "pulls" };
 
 export let state = { repos: [], issues: [] };
 let page = "home", issueId = null, group = "ready", shown = SHOWN, openProject = () => {};
 const open = new Set();
 
 const issueById = id => state.issues.find(issue => issue.id === id);
-const label = issue => tag(...issue.status === "queued" ? (issue.ease >= 8 ? ["Easy", "good"] : issue.ease >= 4 ? ["Medium", "warm"] : ["Hard"]) : LABELS[issue.status]);
+const label = issue => tag(...issue.status === "queued" ? (issue.ease >= 8 ? ["Easy", "good"] : issue.ease >= 4 ? ["Medium", "warm"] : ["Hard"]) : LABELS[issue.fix?.pull ? "sent" : issue.status]);
 const place = issue => `${issue.repo} #${issue.number}`;
 const count = (number, one, many) => `${number} ${number === 1 ? one : many}`;
 
@@ -72,7 +75,7 @@ function progress({ stage, entries }) {
 
 function drawHome() {
   const of = status => state.issues.filter(issue => issue.status === status);
-  const review = of("fixed").filter(issue => !issue.fix.approved), stuck = of("stuck"), kept = of("fixed").filter(issue => issue.fix.approved);
+  const review = of("fixed").filter(issue => !issue.fix.approved), stuck = of("stuck"), kept = of("fixed").filter(issue => issue.fix.approved && !issue.fix.pull);
   const needs = review.length + stuck.length, empty = !state.repos.length;
   const working = [...of("solving"), ...of("waiting")], next = of("queued").slice(0, 3);
   $("home-title").textContent = empty ? "Add your first project" : needs ? count(needs, "thing needs you", "things need you") : "Nothing needs you right now";
@@ -89,7 +92,7 @@ function drawHome() {
     ]),
     ...part("Working now", working.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id },
       button(state.live?.id === issue.id ? "Watch" : "Open", () => openIssue(issue)), state.live?.id === issue.id ? progress(state.live) : null))),
-    ...part("Approved", kept.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, button("Open", () => openIssue(issue))))),
+    ...part("Approved", kept.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, button("Open pull request", () => go("send", issue.id))))),
     ...part("Easiest next", next.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, label(issue), button("Open", () => openIssue(issue))))));
 }
 
@@ -141,6 +144,7 @@ function drawIssue() {
 
 function drawSettings(fresh) {
   if (!state.settings) return;
+  drawAi(state.ai, fresh);
   $("lock-after").value = String(state.settings.lockAfter);
   $("lock-sleep").checked = state.settings.lockOnSleep;
   if (fresh) attempt(async () => {
@@ -149,7 +153,8 @@ function drawSettings(fresh) {
     $("tools").replaceChildren(
       need("Git", "Downloads projects", found.git, "Not found"),
       need("Claude Code", "Rates issues and writes fixes with your own login", found.claude, "Not found"),
-      need("Docker", "Runs each project’s tests safely", found.docker, "Not running"));
+      need("Docker", "Runs each project’s tests safely", found.docker, "Not running"),
+      need("GitHub", found.github ? `Signed in as ${found.github}. Opens your pull requests.` : "Opens your pull requests. The Pull requests page says how to connect it.", found.github, "Not signed in"));
   });
 }
 
@@ -157,6 +162,13 @@ function drawPage(fresh = false) {
   if (page === "home") drawHome();
   if (page === "issues") drawIssues();
   if (page === "settings") drawSettings(fresh);
+  if (page === "usage" && fresh) drawUsage();
+  if (page === "pulls" && fresh) drawPulls();
+  if (page === "send") {
+    const issue = issueById(issueId);
+    if (!issue?.fix?.approved || issue.fix.pull && fresh) return go(issue ? "review" : "issues");
+    drawSend(issue, fresh, go);
+  }
   if (page === "issue") {
     if (issueById(issueId)?.status === "fixed") return go("review");
     drawIssue();
@@ -192,6 +204,8 @@ export function setUpPages(actions) {
     $("show-add").setAttribute("aria-expanded", String(!$("issues-add").hidden));
     if (!$("issues-add").hidden) $("repo").focus();
   });
+  setUpAi();
+  $("pulls-refresh").addEventListener("click", drawPulls);
   $("start").addEventListener("click", () => attempt(() => state.running ? api.pause() : api.start()));
   $("lock-after").addEventListener("change", () => attempt(() => api.setSetting("lockAfter", Number($("lock-after").value))));
   $("lock-sleep").addEventListener("change", () => attempt(() => api.setSetting("lockOnSleep", $("lock-sleep").checked)));

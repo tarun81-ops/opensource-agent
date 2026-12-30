@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
@@ -9,13 +10,16 @@ import * as claude from "./claude.js";
 import { Copies } from "./copies.js";
 import { collect, easiestFirst } from "./finder.js";
 import { GitHub, isRepo, parseRepo } from "./github.js";
+import { checkKey, models } from "./openrouter.js";
 import { findProgram } from "./programs.js";
+import { checkText, listPulls, sendPull } from "./pulls.js";
 import { checkRepos } from "./run.js";
 import { Sandbox } from "./sandbox.js";
 import { recheck, solve } from "./solver.js";
 import { stopped, Store } from "./store.js";
 import { Terminals } from "./terminals.js";
-import { Trail } from "./trail.js";
+import { Spending, Trail } from "./trail.js";
+import { monthStart, summary } from "./usage.js";
 import { Workspace } from "./workspace.js";
 
 const PAGE = "app://contributions/index.html";
@@ -27,7 +31,7 @@ const POLICY = [
 ].join("; ");
 
 const run = promisify(execFile);
-let window, account, store, workspace, copies, terminals, pause, checking, solving, job, leaving, trail, lockTimer;
+let window, account, store, workspace, copies, terminals, pause, checking, solving, job, leaving, trail, lockTimer, sending;
 let locked = true;
 let lastUsed = 0;
 let message = "";
@@ -63,11 +67,34 @@ async function githubToken() {
   } catch {}
 }
 
+/** Git often knows the person already, from the first time they pushed something. It must never ask here. */
+const savedSignIn = () => new Promise(done => {
+  const child = execFile(findProgram("git"), ["credential", "fill"], {
+    timeout: 10_000, windowsHide: true, cwd: homedir(), env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" },
+  }, (_, stdout) => done(/^password=(.+)$/m.exec(stdout ?? "")?.[1]));
+  child.stdin.on("error", () => {});
+  child.stdin.end("protocol=https\nhost=github.com\n\n");
+}).catch(() => undefined);
+const signedIn = async () => {
+  const token = await githubToken() ?? await savedSignIn();
+  return token && new GitHub({ token, signal: AbortSignal.timeout(120_000), fetch: net.fetch });
+};
+
+/** What Claude Code needs to use OpenRouter, or nothing when it uses the person's own login. */
+function router() {
+  const { use, key, model } = store.ai;
+  if (use !== "openrouter") return;
+  const folder = join(app.getPath("userData"), "openrouter");
+  mkdirSync(folder, { recursive: true });
+  return { key, model: model.id, prices: model, folder };
+}
+
 const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone"];
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "" })),
   issues: easiestFirst(store.issues).map(issue => Object.fromEntries(VISIBLE.map(key => [key, issue[key]]))),
   running: Boolean(pause || solving), live: trail?.snapshot(), message, failed, settings: store.settings, name: account.name,
+  ai: { use: store.ai.use, model: store.ai.model, hasKey: Boolean(store.ai.key) },
 });
 const send = (channel, ...values) => window?.isDestroyed() === false && window.webContents.send(channel, ...values);
 const refresh = () => locked || send("state", snapshot());
@@ -83,12 +110,14 @@ async function start() {
   if (!store.repos.length) return say("Add a repo first", true);
   const control = pause = new AbortController();
   say("Starting");
+  const through = router();
+  const spending = new Spending(through?.prices), began = Date.now();
   try {
     const github = new GitHub({ token: await githubToken(), signal: control.signal, fetch: net.fetch });
     await checkRepos({
       store, log: say, signal: control.signal,
       collect: repo => collect(github, repo),
-      rate: issues => claude.rate(issues, { signal: control.signal }),
+      rate: issues => claude.rate(issues, { signal: control.signal, router: through, watch: event => spending.add(event) }),
     });
     pause = undefined;
     const ready = store.issues.filter(issue => issue.status === "queued").length;
@@ -98,14 +127,25 @@ async function start() {
     pause = undefined;
     if (control.signal.aborted) say("Paused");
     else say(error.message, true);
+  } finally {
+    store.addUsage({ kind: "rate", ...spending.total, time: Date.now() - began, billed: Boolean(through) });
   }
 }
 
 async function work() {
   if (solving) return;
   const { signal } = solving = new AbortController();
-  const watch = (event, folder) => trail?.claude(event, folder);
-  const own = name => (request, options) => claude[name](request, { ...options, signal, watch });
+  const through = router();
+  let steps = 0, limit = 0;
+  const own = name => (request, options) => {
+    limit += request.requests ?? 0;
+    return claude[name](request, { ...options, signal, router: through, watch: (event, folder) => {
+      if (name === "fix" && event.type === "result") steps += event.num_turns || 0;
+      trail?.claude(event, folder);
+    } });
+  };
+  const log = ({ id, repo, number, title, keep }, { tokens, cost, time }, result) =>
+    store.addUsage({ id, kind: keep ? "check" : "fix", repo, number, title, tokens, cost, time, steps, limit, billed: Boolean(through), result });
   const helper = { plan: own("plan"), fix: own("fix"), review: own("review") };
   const sandbox = new Sandbox(undefined, text => trail?.print(text), text => trail?.step(trail.stage ?? 0, text));
   let issue;
@@ -115,20 +155,24 @@ async function work() {
       const name = `${issue.repo} #${issue.number}`;
       const { id } = issue;
       store.updateIssue(id, { status: "solving" });
-      trail = new Trail(id, () => locked || !trail || send("live", trail.snapshot()));
-      const log = (text, stage) => {
+      const before = { ...issue };
+      steps = limit = 0;
+      trail = new Trail(id, () => locked || !trail || send("live", trail.snapshot()), Date.now, through?.prices);
+      const tellStep = (text, stage) => {
         trail.step(stage, text);
         say(`${name}: ${text}`);
       };
-      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log, print: text => trail?.print(text) });
-      store.updateIssue(id, { ...result, fix: { ...result.fix, trail: trail.end() } });
+      const result = await (issue.keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: tellStep, print: text => trail?.print(text) });
+      const kept = trail.end();
+      log(before, kept, result.status);
+      store.updateIssue(id, { ...result, fix: { ...result.fix, trail: kept, by: through?.model } });
       trail = undefined;
       say(result.status === "fixed" ? `${name}: a fix is ready to read` : `${name}: no fix this time`);
     }
     solving = undefined;
     refresh();
   } catch (error) {
-    trail?.end();
+    if (trail) log(issue, trail.end(), "stopped");
     solving = trail = undefined;
     for (const item of store.issues) if (item.status === "solving" || item.status === "waiting") store.updateIssue(item.id, { keep: undefined, ...stopped(item) });
     if (signal.aborted) say("Paused");
@@ -171,7 +215,8 @@ function askToLock() {
 async function toolStatus() {
   const has = name => { try { return Boolean(findProgram(name)); } catch { return false; } };
   const works = (name, ...values) => run(findProgram(name), values, { timeout: 10_000, windowsHide: true }).then(() => true, () => false);
-  return { git: has("git") && await works("git", "--version"), claude: has("claude") && await works("claude", "--version"), docker: has("docker") && await works("docker", "info") };
+  const github = await signedIn().then(found => found ? found.me().then(({ login }) => login, () => "") : "");
+  return { github, git: has("git") && await works("git", "--version"), claude: has("claude") && await works("claude", "--version"), docker: has("docker") && await works("docker", "info") };
 }
 
 /** Everything that works without signing in. All other actions are refused while the app is locked. */
@@ -232,7 +277,7 @@ const actions = {
   fixIssue(id) {
     const issue = findIssue(id);
     if (!["queued", "stuck"].includes(issue.status)) throw new Error("This issue is not ready to fix");
-    if (store.issues.some(item => item.repo === issue.repo && item.id !== id && ["solving", "waiting", "fixed"].includes(item.status))) {
+    if (store.issues.some(item => item.repo === issue.repo && item.id !== id && !item.fix?.pull && ["solving", "waiting", "fixed"].includes(item.status))) {
       throw new Error("Finish the other fix for this project first. The app keeps to one at a time per project.");
     }
     store.updateIssue(id, { status: "waiting", fix: undefined, retry: issue.status === "stuck" });
@@ -269,6 +314,52 @@ const actions = {
     if (skipped) store.updateIssue(id, { status: "skipped", before: issue.status });
     else store.updateIssue(id, { status: issue.before ?? "unrated" });
     refresh();
+  },
+  async pulls() {
+    const github = await signedIn();
+    return github ? listPulls(github) : null;
+  },
+  sendFix(id, title, text) {
+    if (sending) throw new Error("A pull request is already being sent");
+    sending = (async () => {
+      const { repo, number, fix, status } = findIssue(id);
+      if (status !== "fixed" || !fix?.approved) throw new Error("Approve the fix first");
+      if (fix.pull) throw new Error("This fix has already been sent");
+      const checked = checkText(title, text);
+      const github = await signedIn();
+      if (!github) throw new Error("Sign in to GitHub first. The Pull requests page says how.");
+      const pull = await sendPull({ github, copies, repo, number, fix, ...checked, log: text => say(`${repo} #${number}: ${text}`) });
+      store.updateIssue(id, { fix: { ...fix, ...checked, pull } });
+      say(`Pull request #${pull.number} is open in ${repo}`);
+      return pull.number;
+    })().finally(() => { sending = undefined; });
+    return sending;
+  },
+  async viewPull(repo, number) {
+    if (isRepo(repo) && Number.isInteger(number)) await shell.openExternal(`https://github.com/${repo}/pull/${number}`);
+  },
+  usage: all => summary(store.usage, all === true ? 0 : monthStart()),
+  models: () => models(net.fetch),
+  async setAi({ use, key, model } = {}) {
+    const changes = {};
+    if (key) changes.key = await checkKey(net.fetch, key);
+    if (model) {
+      changes.model = (await models(net.fetch)).find(({ id }) => id === model);
+      if (!changes.model) throw new Error("OpenRouter does not offer that model for this kind of work");
+    }
+    if (use === "claude" || use === "openrouter") changes.use = use;
+    if (use === "openrouter" && !(changes.key ?? store.ai.key)) throw new Error("Paste your OpenRouter key first");
+    if (use === "openrouter" && !(changes.model ?? store.ai.model)) throw new Error("Choose a model first");
+    store.setAi(changes);
+    refresh();
+  },
+  forgetKey() {
+    store.setAi({ key: "" });
+    refresh();
+  },
+  async viewSite(name) {
+    const sites = { key: "https://openrouter.ai/settings/keys", gh: "https://cli.github.com" };
+    if (Object.hasOwn(sites, name)) await shell.openExternal(sites[name]);
   },
   async viewIssue(id) {
     const { repo, number } = findIssue(id);

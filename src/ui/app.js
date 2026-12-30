@@ -52,7 +52,7 @@ function commands() {
     { text: "Move the terminal to the right or the bottom", run: there(movePanel) },
     { text: "Focus mode on or off", run: there(toggleFocus) },
     { text: "Reset layout", run: there(resetLayout) },
-    ...["Home", "Issues", "Workspace", "Settings"].map(name => ({ text: `Go to ${name}`, run: () => go(name.toLowerCase()) })),
+    ...[["Home"], ["Issues"], ["Workspace"], ["Pull requests", "pulls"], ["Usage"], ["Settings"]].map(([name, id = name.toLowerCase()]) => ({ text: `Go to ${name}`, run: () => go(id) })),
     ...state.repos.map(({ name }) => ({ text: `Open ${name}`, note: "project", run: () => openInWorkspace(name) })),
     state.running ? { text: "Pause", run: () => attempt(() => api.pause()) } : { text: "Check for new issues", run: () => attempt(() => api.start()) },
     { text: "Lock the app", note: "Ctrl+L", run: () => attempt(lock) },
