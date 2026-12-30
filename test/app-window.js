@@ -22,12 +22,26 @@ const does = (...content) => { console.log(JSON.stringify({ type: "assistant", m
 const uses = (name, input) => ({ type: "tool_use", name, input });
 let input = ""; process.stdin.on("data", part => input += part).on("end", () => {
   if (/own unit tests/.test(prompt)) return answer({ possible: true, reason: "", image: "python:3.13-slim", install: "true", test: "python -m compileall -q src" });
-  if (/last check/.test(prompt)) return answer({ ok: true, problems: [], title: "Fix it", text: "Fixes the issue. AI (Claude Code) was used." });
+  if (/last check/.test(prompt)) return answer({ ok: true, problems: [], title: "Fix it", text: "Fixes the issue. AI (Claude Code) was used.", notes: "The missing value is set once. A maintainer may ask why it is set there." });
+  if (/^You talk with the person/.test(prompt)) {
+    const { facts, question, earlier } = JSON.parse(input);
+    does(uses("Grep", { pattern: "default" }));
+    does();
+    return answer({ answer: "About " + facts.project + ": " + (facts.fix_in_progress ? "a fix for issue " + facts.fix_in_progress.issue + " is running" : "no fix is running") + ", file " + (facts.open_file?.path ?? "none") + ", " + earlier.length + " earlier. See \`src/app.py\`." });
+  }
   if (process.argv.includes("--restricted") && process.env.STUCK && !process.argv.includes("--resume") && !JSON.parse(input).hint) return answer({ solved: false, cause: "", summary: "The cause is not clear." });
   if (process.argv.includes("--restricted")) {
     const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
     const session = process.argv.findIndex(value => value === "--resume" || value === "--session-id");
     appendFileSync(${JSON.stringify(join(home, "asked"))}, JSON.stringify([...process.argv.slice(session, session + 2), /was stopped while you worked/.test(input)]) + "\\n");
+    // A project other than click only shows that fixes stay apart.
+    if (!process.cwd().endsWith("click")) {
+      const folder = require("node:fs").readdirSync("src")[0], file = "src/" + folder + "/__init__.py";
+      does(uses("Edit", { file_path: process.cwd() + "/" + file }));
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
+      appendFileSync(file, "\\nFIXED = True\\n");
+      return answer({ solved: true, cause: "A missing value", summary: "Adds the missing value." });
+    }
     does(uses("Grep", { pattern: "resolve_color_default" }));
     does({ type: "text", text: "The default is read in one place, so I start there." }, uses("Read", { file_path: process.cwd() + "/src/click/globals.py" }));
     does(uses("Edit", { file_path: process.cwd() + "/src/click/globals.py" }));
@@ -147,8 +161,8 @@ export async function register() {
   await page.getByRole("button", { name: "Open the app" }).click();
 }
 
-export async function addProject() {
-  await field("GitHub project").fill("https://github.com/pallets/click");
+export async function addProject(repo = "pallets/click") {
+  await field("GitHub project").fill(`https://github.com/${repo}`);
   await page.keyboard.press("Enter");
   await page.getByText("Project added.").waitFor();
 }
