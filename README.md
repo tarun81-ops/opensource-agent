@@ -31,7 +31,9 @@ The first time, you choose a name and a password, and get a recovery code. Keep 
 
 Open an issue while its fix is being written to follow it live: the four stages and their time, each file Claude reads or changes, what the installation and the tests print, and the tokens used so far. The record stays with the issue under "How it went". The API price shows what the work would cost through the API; with your own Claude login, your plan covers it.
 
-The dial shows the same at a glance: one coloured arc for each stage, and a ring that fills once a minute. What a project needs is installed only once. The app keeps the three newest tested setups, so the next issue starts without installing.
+The dial shows the same at a glance: one coloured arc for each stage, and a ring that fills once a minute. What a project needs is installed only once. The app keeps tested setups, so the next issue starts without installing. They may take 10 GB together. Above that, the ones unused for longest are deleted. Settings shows the space they take, changes the limit and deletes them all. Other images in your Docker are never touched, and the base images the app downloads, such as `node` or `postgres`, are not counted.
+
+On Windows, Docker keeps everything in one file. It uses freed space again, but the file may not get smaller right away.
 
 ## Opening a pull request
 
