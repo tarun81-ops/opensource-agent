@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { blocker } from "./kinds.js";
 import { canRun, shorten } from "./sandbox.js";
-import { findPart, setupFiles } from "./parts.js";
+import { besides, findPart, partOf, setupFiles } from "./parts.js";
 
 const RETRIES = 2;
 const PLAN_RETRIES = 2;
@@ -51,8 +51,8 @@ export function isSound({ install, test }) {
   return Boolean(test.trim()) && !hides(test) && !skips && !oldCode;
 }
 
-async function withExport(copies, repo, use) {
-  const source = await copies.export(repo);
+async function withExport(copies, repo, use, version) {
+  const source = await copies.export(repo, version);
   try {
     return await use(source);
   } finally {
@@ -66,6 +66,12 @@ const setupKey = (repo, version, { image, install, test, services }) =>
 
 const planName = (repo, part) => part ? `${repo}/${part}` : repo;
 const inPart = (part, plan) => part ? { ...plan, install: `cd "${part}" && ${plan.install || "true"}`, test: `cd "${part}" && ${plan.test}` } : plan;
+
+/** What the person must know when the tests of one project do not cover the whole change. */
+const unproven = (tracked, files, part) => {
+  const others = besides(tracked, files, part);
+  return others.length ? `Only the tests of ${part} ran. This fix also changes ${others.join(", ")}, so check that by hand.` : undefined;
+};
 
 const branchOf = issue => `fix/issue-${issue.number}`;
 
@@ -83,7 +89,8 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
     if (canRun(plan) && await sandbox.reuse(image, key, name)) return void log("Using the setup saved from an earlier issue, already tested", 0);
     return await install(plan) ?? void await sandbox.save(image, key, name);
   };
-  const install = plan => inCopy(async source => {
+  // Always the code before the change, because a fix can turn out to belong to another part.
+  const install = plan => withExport(copies, repo, async source => {
     const ready = await sandbox.prepare(image, source, plan, signal);
     if (!ready.passed) return stuck("What the project needs could not be installed, so its tests cannot run.", { output: `$ ${plan.install}\n${ready.output}` });
     log("Running the tests before the change", 0);
@@ -94,17 +101,16 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
     }
     if (before.empty) return stuck("The test command finished without running any test.", { output: `$ ${plan.test}\n${before.output}` });
     if (!before.passed) return stuck("The project's tests already fail before any change, so a fix cannot be proven.", { output: `$ ${plan.test}\n${before.output}` });
-  });
+  }, version);
   // The hint comes first, because only the start of a long text is searched.
   const told = issue.hint ? { ...issue, body: `${issue.hint}\n${issue.body}` } : issue;
-  try {
-    const found = (await copies.places(repo, searchWords(told))).split("\n");
-    const tracked = await copies.tracked(repo);
-    const part = findPart(tracked, told, found);
+  /** Finds a way to test one part of the project that works before the change. Gives the plan, or the reason there is none. */
+  const settle = async (tracked, part, written) => {
+    const free = written ? "" : ", so no tokens were used";
     const never = blocker(tracked, part);
-    if (never) return stuck(`This project cannot be tested here, so no fix was written and no tokens were used. ${never}`);
+    if (never) return stuck(`This project cannot be tested here${free}. ${never}`);
     const name = planName(repo, part);
-    if (plans[name]?.cannot && !issue.retry) return stuck(`${plans[name].cannot} This was found on an earlier issue, so no tokens were used. Try again to look once more.`, { output: plans[name].output });
+    if (plans[name]?.cannot && !issue.retry) return stuck(`${plans[name].cannot} This was found on an earlier issue${free}. Try again to look once more.`, { output: plans[name].output });
     if (plans[name]?.cannot) delete plans[name];
     const cannot = result => {
       plans[name] = { cannot: result.fix.problem, output: result.fix.output };
@@ -130,6 +136,14 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
     }
     if (failed) return cannot(failed);
     plans[name] = plan;
+    return { plan };
+  };
+  try {
+    const found = (await copies.places(repo, searchWords(told))).split("\n");
+    const tracked = await copies.tracked(repo);
+    let part = findPart(tracked, told, found);
+    let { plan, ...failed } = await settle(tracked, part);
+    if (!plan) return failed;
 
     const { model, requests } = effort(issue);
     const session = randomUUID();
@@ -145,7 +159,14 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
       let found = problemsIn(change);
       reason = found.join(" ");
       if (!found.length && part && !change.files.some(file => file.startsWith(`${part}/`))) {
-        return stuck(`The fix belongs outside ${part}, but that is where the tests ran, so it is not proven.`, { cause: answer.cause });
+        const right = partOf(tracked, change.files);
+        if (!right) return stuck(`The fix changes ${change.files.slice(0, 3).join(", ")}, which belongs to no part of the project that has tests, so it is not proven.`, { cause: answer.cause });
+        log(`The fix belongs in ${right}, so the tests of that part are used`, 0);
+        await sandbox.remove(image).catch(() => {});
+        const { plan: next, ...problem } = await settle(tracked, right, true);
+        if (!next) return stuck(`Claude wrote a fix in ${right}, but it is not proven. ${problem.fix.problem}`, { cause: answer.cause, output: problem.fix.output });
+        part = right;
+        plan = next;
       }
       if (!found.length) {
         log("Running the project's tests", 2);
@@ -160,7 +181,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
         const review = await claude.review({ issue, change: change.diff, guide });
         if (review.ok) {
           const saved = await copies.keep(repo, review.title || issue.title);
-          return { status: "fixed", fix: { ...saved, part, files: change.files, cause: answer.cause, summary: answer.summary, tests: plan.test, title: review.title, text: review.text } };
+          return { status: "fixed", fix: { ...saved, part, files: change.files, cause: answer.cause, summary: answer.summary, tests: plan.test, title: review.title, text: review.text, note: unproven(tracked, change.files, part) } };
         }
         found = review.problems.length ? review.problems : ["The final check was not satisfied."];
         reason = found.join(" ");
@@ -205,7 +226,7 @@ export async function recheck({ issue, copies, sandbox, claude, plans, log, sign
     const saved = await copies.keep(repo, review.title || issue.title);
     const all = (await copies.parts(repo, fix)).length;
     done = true;
-    return { status: "fixed", keep: undefined, fix: { ...fix, ...saved, files: change.files, title: review.title, text: review.text, note: undefined, rejected: (fix.rejected ?? 0) + all - keep.length } };
+    return { status: "fixed", keep: undefined, fix: { ...fix, ...saved, files: change.files, title: review.title, text: review.text, note: unproven(await copies.tracked(repo), change.files, fix.part), rejected: (fix.rejected ?? 0) + all - keep.length } };
   } catch (error) {
     signal?.throwIfAborted();
     if (error.stop) throw error;

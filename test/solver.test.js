@@ -12,7 +12,7 @@ const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "u
 const issue = { id: "a/b#7", repo: "a/b", number: 7, title: "add() subtracts", body: "`add` in `calc.py` returns the wrong sum", ease: 9, guide: null };
 const plan = { possible: true, image: "python:3.13-slim", install: "true", test: "python -m unittest" };
 
-function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra, hint } = {}) {
+function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra, hint, onTest } = {}) {
   const root = mkdtempSync(join(tmpdir(), "solver-"));
   const source = join(root, "source");
   mkdirSync(source);
@@ -25,7 +25,7 @@ function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: 
   const calls = [], saved = new Set();
   const sandbox = {
     prepare: async () => ({ passed: installs.length ? installs.shift() : true, output: "No matching distribution" }),
-    test: async (_, source, ___, removed) => { calls.push(["test", removed, readdirSync(source)]); return { passed: tests.shift(), output: "FAILED test_add" }; },
+    test: async (_, source, ___, removed) => { onTest?.(source); calls.push(["test", removed, readdirSync(source)]); return { passed: tests.shift(), output: "FAILED test_add" }; },
     remove: async () => calls.push(["remove"]),
     reuse: async (_, key) => saved.has(key),
     save: async (_, key) => saved.add(key),
@@ -165,11 +165,45 @@ test("in a repo with several projects, the one the issue is about is installed a
   assert.deepEqual(Object.keys(plans), ["a/b/apps/python-sdk"]);
 });
 
-test("a fix outside the part that was tested is not called proven", async () => {
+test("a fix that belongs to another part is tested there, from the code before the change", async () => {
+  const seen = [];
+  const { run, calls, plans } = setup({
+    extra: twoProjects, tests: [true, true, true, true],
+    onSolve: folder => writeFileSync(join(folder, "apps/web-api/new.js"), "x"),
+    onTest: source => seen.push(existsSync(join(source, "apps/web-api/new.js"))),
+  });
+  const { status, fix } = await run();
+  assert.equal(status, "fixed");
+  assert.equal(fix.part, "apps/web-api");
+  assert.deepEqual(names(calls), ["plan", "test", "fix", "remove", "plan", "test", "test", "review", "remove"]);
+  assert.deepEqual(seen, [false, false, true]);
+  assert.deepEqual(calls.filter(([name]) => name === "plan").map(([, { folder }]) => folder), ["apps/python-sdk", "apps/web-api"]);
+  assert.deepEqual(Object.keys(plans).sort(), ["a/b/apps/python-sdk", "a/b/apps/web-api"]);
+});
+
+test("a fix that also changes a part that was not tested says so", async () => {
+  const { run } = setup({ extra: twoProjects, onSolve: folder => { for (const part of ["python-sdk", "web-api"]) writeFileSync(join(folder, `apps/${part}/new.txt`), "x"); } });
+  const { status, fix } = await run();
+  assert.equal(status, "fixed");
+  assert.match(fix.note, /Only the tests of apps\/python-sdk ran.*apps\/web-api/);
+});
+
+test("a fix in a part whose tests cannot run is not offered", async () => {
+  const { run } = setup({ extra: twoProjects, tests: [true, false, false, false, false, false, false], onSolve: folder => writeFileSync(join(folder, "apps/web-api/new.js"), "x") });
+  const { status, fix } = await run();
+  assert.equal(status, "stuck");
+  assert.match(fix.problem, /fix in apps\/web-api, but it is not proven\. The project's tests already fail/);
+});
+
+test("a fix that belongs to no part with tests is not called proven", async () => {
   const { run } = setup({ extra: twoProjects, onSolve: repair });
   const { status, fix } = await run();
   assert.equal(status, "stuck");
-  assert.match(fix.problem, /not proven/);
+  assert.match(fix.problem, /calc\.py.*not proven/);
+  const { run: again } = setup({ extra: source => { twoProjects(source); mkdirSync(join(source, "apps/game/ProjectSettings"), { recursive: true }); writeFileSync(join(source, "apps/game/ProjectSettings/ProjectVersion.txt"), "x"); writeFileSync(join(source, "apps/game/package.json"), "{}"); }, onSolve: folder => writeFileSync(join(folder, "apps/game/a.cs"), "x") });
+  const game = (await again()).fix.problem;
+  assert.match(game, /Unity/);
+  assert.doesNotMatch(game, /no tokens/);
 });
 
 test("a renamed main branch is followed", async () => {

@@ -13,10 +13,10 @@ const MAX_WORKFLOWS = 3;
 
 const folderOf = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
-/** Large repos hold several projects. This finds the one an issue is about, without AI. The top folder is "". */
-export function findPart(paths, { title, body }, places) {
+/** The projects in a repo, and the one each file belongs to. Undefined when the repo is one project. */
+function projects(paths) {
   const parts = new Set(paths.filter(path => PROJECT.test(path.slice(path.lastIndexOf("/") + 1))).map(folderOf));
-  if (parts.has("") || !parts.size) return "";
+  if (parts.has("") || !parts.size) return;
   // A .NET project is tested through the solution above it.
   const solutions = new Set(paths.filter(path => /\.slnx?$/.test(path)).map(folderOf));
   for (const part of parts) if (!solutions.has(part) && [...solutions].some(folder => part.startsWith(`${folder}/`))) parts.delete(part);
@@ -26,6 +26,27 @@ export function findPart(paths, { title, body }, places) {
     while (folder && !usable.includes(folder)) folder = folderOf(folder);
     return folder;
   };
+  return { usable, nearest };
+}
+
+/** The project that holds most of these files. Empty when none does. */
+export function partOf(paths, files) {
+  const { nearest } = projects(paths) ?? {};
+  const counts = new Map();
+  for (const part of nearest ? files.map(nearest).filter(Boolean) : []) counts.set(part, (counts.get(part) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+}
+
+/** The other projects that these files are in. */
+export function besides(paths, files, part) {
+  const { nearest } = projects(paths) ?? {};
+  return nearest ? [...new Set(files.map(nearest))].filter(found => found && found !== part) : [];
+}
+
+/** Large repos hold several projects. This finds the one an issue is about, without AI. The top folder is "". */
+export function findPart(paths, { title, body }, places) {
+  const { usable, nearest } = projects(paths) ?? {};
+  if (!usable) return "";
   const text = `${title}\n${body}`.toLowerCase();
   const points = new Map(usable.map(part => [part, 0]));
   const add = (part, amount) => points.has(part) && points.set(part, points.get(part) + amount);
