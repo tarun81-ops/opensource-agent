@@ -31,6 +31,8 @@ export class Store {
   repos = [];
   issues = [];
   notes = {};
+  /** How many issues each project has open, and where the ones that are not listed went. */
+  counts = {};
   plans = {};
   usage = [];
   ai = { use: "claude", key: "", model: null };
@@ -55,20 +57,21 @@ export class Store {
     rmSync(readable, { force: true });
   }
 
-  #take({ repos, issues, plans = {}, usage = [], ai, setups = {}, chats = {}, settings = {} }) {
+  #take({ repos, issues, plans = {}, usage = [], ai, setups = {}, chats = {}, counts = {}, settings = {} }) {
     this.issues = issues.map(cutOff);
     this.repos = repos;
     this.plans = plans;
     this.usage = usage;
     this.setups = setups;
     this.chats = chats;
+    this.counts = counts;
     if (ai) this.ai = ai;
     for (const name of Object.keys(SETTINGS)) if (SETTINGS[name].includes(settings[name])) this.settings[name] = settings[name];
   }
 
   #save() {
-    const { repos, issues, plans, usage, ai, setups, chats, settings } = this;
-    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, usage, ai, setups, chats, settings }))));
+    const { repos, issues, plans, usage, ai, setups, chats, counts, settings } = this;
+    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, usage, ai, setups, chats, counts, settings }))));
   }
 
   set(name, value) {
@@ -117,11 +120,13 @@ export class Store {
     this.issues = this.issues.filter(issue => issue.repo !== name);
     delete this.notes[name];
     delete this.chats[name];
+    delete this.counts[name];
     this.#save();
   }
 
   /** Brings a repo's issues up to date, keeping ratings and skips where nothing changed. */
-  syncIssues(repo, found, complete = true) {
+  syncIssues(repo, found, complete = true, counts) {
+    if (counts) this.counts[repo] = counts;
     const fresh = new Map(found.map(issue => [issue.id, issue]));
     const merged = [];
     for (const old of this.issues) {

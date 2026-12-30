@@ -38,8 +38,8 @@ test("removing a repo removes its issues", () => {
   assert.deepEqual([store.repos, store.issues], [[], []]);
 });
 
-const run = (store, { rate, collect, signal } = {}) => checkRepos({
-  store, signal, log: () => {}, batch: 2,
+const run = (store, { rate, collect, ...more } = {}) => checkRepos({
+  store, ...more, log: () => {}, batch: 2,
   collect: collect ?? (async () => ({ issues: [1, 2, 3, 4].map(n => found(n)), complete: true })),
   rate: rate ?? (async batch => batch.map(item => ({ id: item.id, ease: 5, ready: true, ai_rule: "none", reason: "r" }))),
 });
@@ -75,6 +75,27 @@ test("one failing repo does not stop the others", async () => {
   await run(store, { collect: async repo => { if (repo === "gone/repo") throw new Error("not found"); return { issues: [found(1)], complete: true }; } });
   assert.equal(store.issues.length, 1);
   assert.match(store.notes["gone/repo"], /not found/);
+});
+
+test("only the added repo is checked, and its numbers are kept", async () => {
+  const dir = folder(), store = new Store(dir, KEY), asked = [], counts = { open: 9, taken: 8, left: 0, unread: 0 };
+  store.addRepo("a/b");
+  store.addRepo("c/d");
+  await run(store, { repos: ["c/d"], collect: async repo => { asked.push(repo); return { issues: [], complete: true, counts }; } });
+  assert.deepEqual(asked, ["c/d"]);
+  assert.deepEqual(new Store(dir, KEY).counts, { "c/d": counts });
+  store.removeRepo("c/d");
+  assert.deepEqual(store.counts, {});
+});
+
+test("a very large project is rated in parts, the most promising issues first", async () => {
+  const store = withRepo(), rated = [];
+  const collect = async () => ({ issues: [1, 2, 3, 4, 5].map(n => ({ ...found(n), score: n })), complete: true });
+  const rate = async batch => batch.map(({ id }) => { rated.push(id.split("#")[1]); return { id, ease: 5, ready: true, ai_rule: "none", reason: "r" }; });
+  await run(store, { collect, rate, limit: 3 });
+  assert.deepEqual(rated, ["5", "4", "3"]);
+  await run(store, { collect, rate, limit: 3 });
+  assert.deepEqual(rated, ["5", "4", "3", "2", "1"]);
 });
 
 test("a repo removed while it is being checked does not come back", async () => {
