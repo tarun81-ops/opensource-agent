@@ -115,7 +115,7 @@ label > input:not([type=checkbox], [type=radio]) { display: block; width: 100%; 
 .brand svg { width: 22px; height: 22px; }
 .spark { fill: var(--s1); stroke: none; }
 
-#app { --open: clamp(300px, 28vw, 420px); --chat: 0px; height: 100%; overflow: hidden; display: grid; grid-template-columns: 224px minmax(0, 1fr) var(--chat); transition: grid-template-columns .4s var(--out); }
+#app { --open: clamp(300px, 28vw, 420px); --chat: 0px; height: 100%; overflow: clip; display: grid; grid-template-columns: 224px minmax(0, 1fr) var(--chat); transition: grid-template-columns .4s var(--out); }
 nav { position: relative; min-height: 0; padding: 24px 12px 14px; display: flex; flex-direction: column; gap: 4px; }
 nav .brand { padding: 0 12px; margin-bottom: 18px; }
 nav button { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 0 12px; text-align: left; flex: none; }

@@ -89,7 +89,7 @@ export function showChat(open = $("chat").hidden) {
   $("show-chat").setAttribute("aria-pressed", String(open));
   if (open) {
     load();
-    $("chat-text").focus();
+    $("chat-text").focus({ preventScroll: true });
   } else if (inside) $("show-chat").focus();
 }
 
