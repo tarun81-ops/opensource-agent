@@ -1,4 +1,4 @@
-import { $, api, attempt, button, make } from "./dom.js";
+import { $, api, attempt, button, coded, make } from "./dom.js";
 import { enter } from "./motion.js";
 
 const NAMES = { person: "You", claude: "Claude", app: "" };
@@ -9,7 +9,7 @@ let repo = "", repos = [], look = () => undefined, drawn = "";
 function written(text) {
   return text.split(/^```.*$/m).flatMap((piece, index) => {
     if (index % 2) return [make("pre", { tabIndex: 0 }, piece.replace(/^\n|\n$/g, ""))];
-    return piece.trim() ? [make("p", {}, ...piece.trim().split(/`([^`\n]+)`/).map((part, at) => at % 2 ? make("code", {}, part) : part))] : [];
+    return piece.trim() ? [make("p", {}, ...coded(piece.trim()))] : [];
   });
 }
 
@@ -34,7 +34,9 @@ function draw() {
   drawn = repo;
   $("chat-empty").hidden = messages.length > 0;
   $("chat-empty").textContent = repo ? `Ask Claude about ${repo}: its code, its issues, or how the fix is going.` : "Add a project first, then ask Claude about it.";
-  $("chat-doing").textContent = busy ? doing : "";
+  if (!busy) $("chat-doing").replaceChildren();
+  else if (!$("chat-doing").firstChild) $("chat-doing").append(make("span", { className: "typing", attributes: { "aria-hidden": "true" } }, make("i"), make("i"), make("i")), doing);
+  else $("chat-doing").lastChild.data = doing;
   $("chat-send").hidden = busy;
   $("chat-send").disabled = !repo;
   $("chat-stop").hidden = !busy;
