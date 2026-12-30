@@ -22,7 +22,7 @@ export const button = (text, onclick, className = "outline", props = {}) => make
 export const tag = (text, kind = "") => make("span", { className: `tag ${kind}` }, text);
 
 export function row({ title, detail, key }, ...ends) {
-  return make("li", {}, make("div", { className: "words" }, make("strong", {}, title), make("span", { className: "quiet" }, detail)), ...ends.map(end => {
+  return make("li", {}, make("div", { className: "words" }, make("strong", {}, title), make("span", { className: "quiet" }, detail)), ...ends.filter(Boolean).map(end => {
     if (key && end?.dataset?.key) end.dataset.key = `${end.dataset.key} ${key}`;
     return end;
   }));

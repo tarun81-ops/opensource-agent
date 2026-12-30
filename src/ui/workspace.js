@@ -10,8 +10,10 @@ import { pick } from "./picker.js";
 import { isDark, onTheme } from "./theme.js";
 
 const NOTHING = { all: [], changed: [], added: [], empty: [] };
-let project = null, file = null, repos = [], listing = { ...NOTHING };
+let project = null, file = null, repos = [], listing = { ...NOTHING }, opening = 0;
 const files = new Map(), screens = new Map();
+/** The file that was shown last in each project. */
+const last = new Map();
 
 const colour = name => {
   const canvas = make("canvas", { width: 1, height: 1 }).getContext("2d");
@@ -113,6 +115,7 @@ async function reread(key) {
 async function showFile(key) {
   if (file && files.has(file)) files.get(file).view = editor.saveViewState();
   file = key;
+  last.set(files.get(key).repo, key);
   drawTabs();
   drawEditor();
   drawTree();
@@ -134,7 +137,7 @@ async function closeFile(key) {
   await save(key);
   const item = files.get(key);
   if (!item || (edited(item) && !confirm(`Close ${item.path} and lose the edits that were not saved?`))) return;
-  const keys = [...files.keys()];
+  const keys = [...files.keys()].filter(other => files.get(other).repo === item.repo);
   const next = file === key ? keys[keys.indexOf(key) + 1] ?? keys[keys.indexOf(key) - 1] ?? null : file;
   if ($("message").textContent.startsWith(`${item.path} was not saved`)) tell("");
   drop(key);
@@ -145,7 +148,7 @@ async function closeFile(key) {
 }
 
 function drawTabs() {
-  $("tabs").replaceChildren(...[...files].map(([key, item]) => make("div", { className: "tab" },
+  $("tabs").replaceChildren(...[...files].filter(([, item]) => item.repo === project).map(([key, item]) => make("div", { className: "tab" },
     make("button", {
       title: `${item.repo}/${item.path}`, onclick: () => showFile(key), tabIndex: key === file ? 0 : -1,
       attributes: { role: "tab", "aria-selected": String(key === file) },
@@ -244,21 +247,30 @@ function stepThrough(place) {
   });
 }
 
+/** Each project keeps its own open files, place in the code and terminal, so going back to it goes on where it was. */
 export async function openProject(repo) {
+  const turn = ++opening;
   $("download").textContent = `Opening ${repo}. A large project can take a few minutes the first time.`;
   $("project").value = repo;
   const listed = await attempt(() => api.openProject(repo));
+  // Another project was chosen while this one was downloading.
+  if (turn !== opening) return;
   $("download").textContent = "";
   if (listed && repos.includes(repo)) {
     if (project !== repo) {
       $("results").replaceChildren();
       $("found").textContent = "";
+      if (files.has(file)) files.get(file).view = editor.saveViewState();
+      const before = last.get(repo);
+      file = files.has(before) ? before : [...files].find(([, item]) => item.repo === repo)?.[0] ?? null;
     }
     project = repo;
     listing = listed;
     showTerminal(repo);
+    if (file) reread(file);
   }
   drawProjects();
+  drawTabs();
   drawTree();
   drawEditor();
 }
@@ -427,7 +439,7 @@ $("changes").addEventListener("click", showChanges);
 $("tabs").addEventListener("keydown", event => {
   const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
   if (!step || event.target.getAttribute("role") !== "tab") return;
-  const keys = [...files.keys()];
+  const keys = [...files.keys()].filter(other => files.get(other).repo === item.repo);
   showFile(keys[(keys.indexOf(file) + step + keys.length) % keys.length]);
   $("tabs").querySelector("[aria-selected=true]").focus();
 });

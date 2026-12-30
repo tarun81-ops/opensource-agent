@@ -31,6 +31,8 @@ The first time, you choose a name and a password, and get a recovery code. Keep 
 
 You can leave a project at any moment and go on in another one. A fix keeps running in the first while you read code, edit or start a fix in the second. Three projects at most get a fix at the same time, and Settings changes that number. Each fix has its own live view and its own Pause button.
 
+In the workspace, choose the project at the top. Each one keeps its open files, your place in the code and its terminal. The Issues page can show one project or all of them.
+
 ## Watching a fix
 
 Open an issue while its fix is being written to follow it live: the four stages and their time, each file Claude reads or changes, what the installation and the tests print, and the tokens used so far. The record stays with the issue under "How it went". The API price shows what the work would cost through the API; with your own Claude login, your plan covers it.

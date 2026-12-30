@@ -30,7 +30,7 @@ const LABELS = {
 const NAV = { issue: "issues", review: "issues", send: "pulls" };
 
 export let state = { repos: [], issues: [], lives: [] };
-let page = "home", issueId = null, group = "ready", shown = SHOWN, openProject = () => {};
+let page = "home", issueId = null, group = "ready", only = "", shown = SHOWN, openProject = () => {};
 const open = new Set();
 
 const issueById = id => state.issues.find(issue => issue.id === id);
@@ -126,7 +126,12 @@ function drawHome() {
 }
 
 function drawIssues() {
-  const members = GROUPS.map(([, , statuses]) => state.issues.filter(issue => statuses.includes(issue.status)));
+  if (!state.repos.some(({ name }) => name === only)) only = "";
+  const names = ["", ...state.repos.map(({ name }) => name)];
+  if (String([...$("only").options].map(({ value }) => value)) !== String(names)) $("only").replaceChildren(...names.map(name => make("option", { value: name }, name || "All projects")));
+  $("only").value = only;
+  $("only").hidden = state.repos.length < 2;
+  const members = GROUPS.map(([, , statuses]) => state.issues.filter(issue => statuses.includes(issue.status) && (!only || issue.repo === only)));
   $("issues-lead").textContent = state.repos.length ? `Easiest first, from ${count(state.repos.length, "project", "projects")}.` : "Add a project to see its issues.";
   redraw($("groups"), ...GROUPS.map(([id, name], index) => button(`${name} ${members[index].length}`, () => { group = id; shown = SHOWN; drawIssues(); }, "", { key: id, attributes: { "aria-pressed": String(id === group) } })));
   const list = members[GROUPS.findIndex(([id]) => id === group)];
@@ -136,6 +141,7 @@ function drawIssues() {
       : make("p", { className: "quiet empty" }, state.repos.length ? "There is nothing here. Press “Check for new issues” on the Home page." : "No issues yet."),
     ordered.length > shown && button(`Show ${Math.min(SHOWN, ordered.length - shown)} more`, () => { shown += SHOWN; drawIssues(); }, "outline", { key: "more" }));
   redraw($("projects"), state.repos.length ? sheet(...state.repos.map(({ name, note }) => row({ title: name, detail: note || count(state.issues.filter(issue => issue.repo === name).length, "issue", "issues"), key: name },
+    state.repos.length > 1 && button("Show issues", () => { only = name; group = "ready"; shown = SHOWN; go("issues"); }),
     button("Open in workspace", () => openProject(name)),
     button("Remove", () => attempt(() => api.removeRepo(name)), "plain", { title: "Removes it from this list. Its folder stays on your computer." }))))
     : make("p", { className: "quiet empty" }, "No projects yet."));
@@ -256,6 +262,7 @@ export function setUpPages(actions) {
   });
   setUpAi();
   setUpStorage();
+  $("only").addEventListener("change", () => { only = $("only").value; shown = SHOWN; drawIssues(); });
   $("pulls-refresh").addEventListener("click", drawPulls);
   $("start").addEventListener("click", () => attempt(() => state.checking ? api.pause() : api.start()));
   $("at-once").addEventListener("change", () => attempt(() => api.setSetting("atOnce", Number($("at-once").value))));
