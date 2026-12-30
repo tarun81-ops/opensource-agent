@@ -191,11 +191,17 @@ function drawTree() {
   showExplorer({ repo: project, listing, current: item?.repo === project ? item.path : null });
 }
 
-let waiting;
+let waiting, again = false;
 function refreshSoon() {
-  waiting ??= setTimeout(async () => {
+  if (waiting) {
+    again = true;
+    return;
+  }
+  waiting = setTimeout(async () => {
+    again = false;
     await refreshFiles();
     waiting = undefined;
+    if (again) refreshSoon();
   }, 700);
 }
 
