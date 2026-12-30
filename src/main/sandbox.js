@@ -3,6 +3,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { childEnv } from "./claude.js";
 import { IMAGE, MAX_SERVICES, ranNothing, service } from "./kinds.js";
 import { findProgram } from "./programs.js";
+import { bytes, inGB, tooMany } from "./setups.js";
 
 const LIMITS = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "4g", "--pids-limit", "512"];
 // Installing system packages changes owners and users inside the container. The tests run without any of these rights.
@@ -17,7 +18,6 @@ const INSTALL_MINUTES = 30;
 const SERVICE_SECONDS = 120;
 const ANSWER_SECONDS = 60;
 const SAVED = "contributions-ready-";
-const MAX_SAVED = 3;
 const KEPT = 50_000;
 const NOT_RUNNING = "Docker is not running. Start Docker, then try again.";
 const NO_ANSWER = "Docker does not answer. Open Docker Desktop, wait until it says it is running, then try again.";
@@ -47,8 +47,8 @@ function docker(args, signal, print) {
 
 /** Runs a project's own code in Docker. It gets a read-only copy of the project and nothing else from this computer. */
 export class Sandbox {
-  constructor(run = docker, print, step) {
-    Object.assign(this, { run, print, step });
+  constructor(run = docker, print, step, store) {
+    Object.assign(this, { run, print, step, store });
   }
 
   /** Docker Desktop can accept a question while it starts and never answer it. */
@@ -163,17 +163,55 @@ export class Sandbox {
   }
 
   /** Keeps a proven setup for the next issue in the same version of the project, so it is not installed again. */
-  async save(name, key) {
-    await this.#docker(["tag", name, `${SAVED}${key}`]);
-    const { code, output } = await this.#docker(["images", "--filter", `reference=${SAVED}*`, "--format", "{{.Repository}}"]);
-    // Docker lists the newest first.
-    const old = code === 0 ? output.split("\n").filter(item => item.startsWith(SAVED) && item !== `${SAVED}${key}`).slice(MAX_SAVED - 1) : [];
-    if (old.length) await this.#docker(["image", "rm", ...old]);
+  async save(image, key, name) {
+    const { code } = await this.#docker(["tag", image, `${SAVED}${key}`]);
+    if (code !== 0) return;
+    this.store?.useSetup(key, name);
+    const large = (await this.makeRoom().catch(() => [])).find(setup => setup.key === key);
+    if (large) this.print?.(`This setup takes ${inGB(large.size)}, more than your limit of ${this.store.settings.setupLimit} GB, so it is not kept for the next issue.\n`);
   }
 
-  async reuse(name, key) {
+  async reuse(image, key, name) {
     await this.#ready();
-    return (await this.#docker(["tag", `${SAVED}${key}`, name])).code === 0;
+    const found = (await this.#docker(["tag", `${SAVED}${key}`, image])).code === 0;
+    if (found) this.store?.useSetup(key, name);
+    return found;
+  }
+
+  /** The saved setups. The size leaves out what a setup shares with other images, because deleting it would not free that. */
+  async setups() {
+    const mine = new RegExp(`^${SAVED}([0-9a-f]{32}) (\\S+) (\\S+ \\S+ \\S+)`);
+    const { code, output } = await this.#ask("images", "--no-trunc", "--format", "{{.Repository}} {{.ID}} {{.CreatedAt}}");
+    if (code !== 0) throw stopWork(NOT_RUNNING);
+    const found = output.split("\n").map(line => mine.exec(line)).filter(Boolean);
+    if (!found.length) return [];
+    const measured = await this.#ask("system", "df", "--verbose", "--format", "{{json .Images}}");
+    if (measured.code !== 0) throw new Error("Docker could not measure the saved setups");
+    const sizes = new Map(JSON.parse(measured.output).map(({ ID, UniqueSize }) => [ID, UniqueSize]));
+    return found.map(([, key, id, made]) => {
+      const { name = "", used = Date.parse(made) || 0 } = this.store?.setups[key] ?? {};
+      return { key, name, used, size: bytes(sizes.get(id)) };
+    }).sort((a, b) => b.used - a.used);
+  }
+
+  /** Deletes the setups unused for longest until the rest fit the limit in Settings. */
+  async makeRoom() {
+    const setups = await this.setups();
+    const kept = new Set(setups.map(({ key }) => key));
+    this.store.forgetSetups(Object.keys(this.store.setups).filter(key => !kept.has(key)));
+    return this.#delete(tooMany(setups, this.store.settings.setupLimit * 1e9));
+  }
+
+  async deleteSetups() {
+    return (await this.#delete(await this.setups())).length;
+  }
+
+  /** Without force, so Docker keeps an image that a container still uses. */
+  async #delete(setups) {
+    const gone = [];
+    for (const setup of setups) if ((await this.#docker(["image", "rm", `${SAVED}${setup.key}`])).code === 0) gone.push(setup);
+    this.store?.forgetSetups(gone.map(({ key }) => key));
+    return gone;
   }
 
   /** Clears what a crash may have left behind. Only this app uses these names. */

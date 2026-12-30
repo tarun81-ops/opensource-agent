@@ -78,10 +78,10 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
   const folder = await copies.start(repo, branchOf(issue), signal, print);
   const inCopy = use => withExport(copies, repo, use);
   const version = await copies.head(repo);
-  const baseline = async plan => {
+  const baseline = async (plan, name) => {
     const key = setupKey(repo, version, plan);
-    if (canRun(plan) && await sandbox.reuse(image, key)) return void log("Using the setup saved from an earlier issue, already tested", 0);
-    return await install(plan) ?? void await sandbox.save(image, key);
+    if (canRun(plan) && await sandbox.reuse(image, key, name)) return void log("Using the setup saved from an earlier issue, already tested", 0);
+    return await install(plan) ?? void await sandbox.save(image, key, name);
   };
   const install = plan => inCopy(async source => {
     const ready = await sandbox.prepare(image, source, plan, signal);
@@ -108,7 +108,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
       plans[name] = { cannot: result.fix.problem, output: result.fix.output };
       return result;
     };
-    let plan = plans[name], failed = plan && await baseline(plan);
+    let plan = plans[name], failed = plan && await baseline(plan, name);
     if (!plan || failed) {
       delete plans[name];
       const setup = await setupFiles(copies, repo, tracked, part, issue.guide);
@@ -120,7 +120,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
         plan = inPart(part, answer);
         if (!canRun(plan)) failed = stuck("This kind of project cannot be tested here yet.", { output: `${[plan.image, ...(plan.services ?? []).map(item => item.image)].join(", ")} is not something the app may run.` });
         else if (!isSound(plan)) failed = stuck("Claude did not find a reliable way to run this project's tests.", { output: `$ ${plan.install}\n$ ${plan.test}\nThe test command could hide a failure, or tests an installed copy of the old code.` });
-        else failed = await baseline(plan);
+        else failed = await baseline(plan, name);
         if (!failed) break;
         tries.push({ image: answer.image, install: answer.install, test: answer.test, services: answer.services, problem: failed.fix.problem, output: shorten(failed.fix.output, 4000) });
         await sandbox.remove(image).catch(() => {});
@@ -186,7 +186,7 @@ export async function recheck({ issue, copies, sandbox, claude, plans, log, sign
   try {
     log("Getting the project ready", 0);
     await copies.goTo(repo, branchOf(issue), fix.base);
-    const ready = await sandbox.reuse(image, setupKey(repo, fix.base, plan)) || (await withExport(copies, repo, source => sandbox.prepare(image, source, plan, signal))).passed;
+    const ready = await sandbox.reuse(image, setupKey(repo, fix.base, plan), planName(repo, fix.part)) || (await withExport(copies, repo, source => sandbox.prepare(image, source, plan, signal))).passed;
     if (!ready) return unchanged("What the project needs could not be installed, so the parts could not be checked on their own.");
     log("Leaving out the parts you rejected", 1);
     await copies.applyParts(repo, fix, keep);

@@ -35,6 +35,24 @@ try {
   execFileSync("docker", ["pull", "--quiet", "redis:7"]);
   const served = await sandbox.test(name, source, withRedis);
   assert.ok(served.passed, `a database is reachable and the internet is not: ${served.output}`);
+  const key = (process.pid % 10).toString().repeat(32), others = () => execFileSync("docker", ["images", "--format", "{{.Repository}}"], { encoding: "utf8" }).split("\n").filter(item => !item.includes(key)).sort();
+  const before = others();
+  const big = await sandbox.prepare(name, source, { ...plan, install: "echo ready > /opt/installed && head -c 60000000 /dev/urandom > /opt/large" });
+  assert.ok(big.passed);
+  await sandbox.save(name, key, "a/b");
+  const size = async () => (await sandbox.setups()).find(item => item.key === key)?.size;
+  assert.ok(Math.abs(await size() - 60e6) < 65e6 && await size() >= 60e6, `only the project's own part is counted: ${await size()}`);
+  assert.ok(await sandbox.reuse(`${name}-again`, key));
+  assert.ok(await size() >= 60e6, "a second name does not change the size");
+  await sandbox.remove(`${name}-again`);
+  const store = { setups: {}, settings: { setupLimit: 0.05 }, useSetup() {}, forgetSetups() {} };
+  const limited = new Sandbox(undefined, undefined, undefined, store);
+  // Only this test's own setup may go, also on a computer where the app is used.
+  limited.setups = async () => (await sandbox.setups()).filter(item => item.key === key);
+  assert.equal((await limited.makeRoom()).length, 1);
+  assert.equal(await size(), undefined, "over the limit it is deleted");
+  assert.deepEqual(others(), before, "nothing else in Docker changes");
+  assert.ok((await run("test -f /opt/large")).passed, "a fix that is using it goes on");
   await assert.rejects(run("sleep 60", [], AbortSignal.timeout(2000)));
   const left = execFileSync("docker", ["ps", "-aq", "--filter", `name=${name}`], { encoding: "utf8" });
   assert.equal(left.trim(), "", "pausing stops the container");

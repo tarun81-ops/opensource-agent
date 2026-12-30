@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { open, replaceFile, seal } from "./crypto.js";
 import { record } from "./usage.js";
 
-const SETTINGS = { lockAfter: [10, 30, 60], lockOnSleep: [true, false] };
+const SETTINGS = { lockAfter: [10, 30, 60], lockOnSleep: [true, false], setupLimit: [5, 10, 20, 50] };
 const unfinished = issue => issue.status === "solving" || issue.status === "waiting";
 /** Stopped work can start again. A finished fix stays, even when checking only some of its parts was stopped. */
 export const stopped = ({ keep, ...issue }) => unfinished(issue) ? { ...issue, status: issue.fix?.commit ? "fixed" : "queued" } : issue;
@@ -23,7 +23,8 @@ export class Store {
   plans = {};
   usage = [];
   ai = { use: "claude", key: "", model: null };
-  settings = { lockAfter: 10, lockOnSleep: true };
+  setups = {};
+  settings = { lockAfter: 10, lockOnSleep: true, setupLimit: 10 };
 
   constructor(folder, key) {
     mkdirSync(folder, { recursive: true });
@@ -42,18 +43,19 @@ export class Store {
     rmSync(readable, { force: true });
   }
 
-  #take({ repos, issues, plans = {}, usage = [], ai, settings = {} }) {
+  #take({ repos, issues, plans = {}, usage = [], ai, setups = {}, settings = {} }) {
     this.issues = issues.map(stopped);
     this.repos = repos;
     this.plans = plans;
     this.usage = usage;
+    this.setups = setups;
     if (ai) this.ai = ai;
     for (const name of Object.keys(SETTINGS)) if (SETTINGS[name].includes(settings[name])) this.settings[name] = settings[name];
   }
 
   #save() {
-    const { repos, issues, plans, usage, ai, settings } = this;
-    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, usage, ai, settings }))));
+    const { repos, issues, plans, usage, ai, setups, settings } = this;
+    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, usage, ai, setups, settings }))));
   }
 
   set(name, value) {
@@ -72,6 +74,16 @@ export class Store {
   addUsage(run) {
     this.usage = record(this.usage, run);
     this.#save();
+  }
+
+  useSetup(key, name) {
+    this.setups[key] = { name, used: Date.now() };
+    this.#save();
+  }
+
+  forgetSetups(keys) {
+    for (const key of keys) delete this.setups[key];
+    if (keys.length) this.#save();
   }
 
   addRepo(name) {

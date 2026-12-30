@@ -288,16 +288,6 @@ test("a proven setup is used again for the next issue, and only for the same ver
   assert.deepEqual(names(calls), ["fix", "test", "review", "remove"], "no plan, no install and no tests before the change");
 });
 
-test("only the newest saved setups are kept", async () => {
-  const calls = [];
-  const sandbox = new Sandbox(async args => {
-    calls.push(args);
-    return { code: 0, output: args[0] === "images" ? ["new", "b", "c", "d", "e"].map(key => `contributions-ready-${key}`).join("\n") : "" };
-  });
-  await sandbox.save("a", "new");
-  assert.deepEqual(calls.at(-1), ["image", "rm", "contributions-ready-d", "contributions-ready-e"]);
-});
-
 test("line endings stay as the project has them, also where git is set to change them", async () => {
   const { copies, root } = setup({ extra: source => writeFileSync(join(source, "run.sh"), "echo a\necho b\n") });
   writeFileSync(join(root, "gitconfig"), "[core]\n\tautocrlf = true\n[user]\n\tname = t\n\temail = t@t\n");
