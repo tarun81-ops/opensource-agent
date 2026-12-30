@@ -55,10 +55,17 @@ export class Copies extends Workspace {
     };
   }
 
-  /** Writes out exactly what would be offered: no ignored files, and no git history with the person's name in it. */
-  async export(repo) {
+  /** Writes out exactly what would be offered: no ignored files, and no git history with the person's name in it. With a version, the code as it was there. */
+  async export(repo, version) {
     const target = await mkdtemp(join(this.root, "export-"));
-    await git(this.folder(repo), "checkout-index", "--all", `--prefix=${target}${sep}`);
+    const holder = version && await mkdtemp(join(this.root, "index-"));
+    const index = holder ? { GIT_INDEX_FILE: join(holder, "index") } : {};
+    try {
+      if (version) await gitWith(index, this.folder(repo), "read-tree", version);
+      await gitWith(index, this.folder(repo), "checkout-index", "--all", `--prefix=${target}${sep}`);
+    } finally {
+      if (holder) await rm(holder, { recursive: true, force: true });
+    }
     // The tests run without the right to read other users' files.
     await chmod(target, 0o755);
     if (process.umask() & 0o055) {
