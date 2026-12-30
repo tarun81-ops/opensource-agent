@@ -1,6 +1,7 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./style.css";
+import "./motion.css";
 import { isDark, setTheme, theme } from "./theme.js";
 import { chatAbout, forgetChats, reloadChat, setChatRepos, setUpChat, showChat } from "./chat.js";
 import { Dial } from "./dial.js";
