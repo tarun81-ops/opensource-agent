@@ -19,9 +19,11 @@ const inside = (parent, path) => {
 };
 
 // No hooks: the person's own global hooks are not meant for these copies.
-export async function git(cwd, ...args) {
+export const git = (cwd, ...args) => gitWith({}, cwd, ...args);
+
+export async function gitWith(variables, cwd, ...args) {
   const { stdout } = await run(findProgram("git"), ["-c", "core.hooksPath=/dev/null", ...args], {
-    cwd, maxBuffer: 50_000_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    cwd, maxBuffer: 50_000_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...variables },
   });
   return stdout;
 }

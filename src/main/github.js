@@ -12,16 +12,25 @@ export function parseRepo(text) {
   return isRepo(name) ? name : null;
 }
 
+function refusal(status, text) {
+  let said = "";
+  try {
+    const { message, errors = [] } = JSON.parse(text);
+    said = [message, ...errors.map(error => error.message)].filter(Boolean).join(". ").slice(0, 300);
+  } catch {}
+  return status === 401 ? "GitHub did not accept the sign-in" : `GitHub did not allow this. ${said}`.trim();
+}
+
 export class GitHub {
   constructor({ token, fetch = globalThis.fetch, wait, signal, maxBytes = 20_000_000 } = {}) {
     Object.assign(this, { token, fetch, signal, maxBytes });
     this.wait = wait ?? (ms => sleep(ms, undefined, { signal }));
   }
 
-  async #get(url, headers = {}) {
+  async #get(url, headers = {}, method = "GET", body) {
     const timeout = AbortSignal.timeout(30_000);
     const signal = this.signal ? AbortSignal.any([this.signal, timeout]) : timeout;
-    const response = await this.fetch(url, { headers: { "User-Agent": "contributions-app", ...headers }, signal, redirect: headers.Authorization ? "error" : "follow" });
+    const response = await this.fetch(url, { headers: { "User-Agent": "contributions-app", ...headers }, method, body, signal, redirect: headers.Authorization ? "error" : "follow" });
     const chunks = [];
     let size = 0;
     for await (const chunk of response.body ?? []) {
@@ -32,22 +41,40 @@ export class GitHub {
     return { response, text: Buffer.concat(chunks).toString("utf8") };
   }
 
-  async #api(path) {
-    const headers = { Accept: "application/vnd.github+json" };
+  async #api(path, method, content) {
+    const headers = { Accept: "application/vnd.github+json", ...(content && { "Content-Type": "application/json" }) };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     for (let attempt = 0; ; attempt++) {
-      const { response, text } = await this.#get(`https://api.github.com/${path}`, headers);
+      const { response, text } = await this.#get(`https://api.github.com/${path}`, headers, method, content && JSON.stringify(content));
       if (response.ok) return JSON.parse(text);
       const after = Number(response.headers.get("retry-after"));
       const spent = response.headers.get("x-ratelimit-remaining") === "0";
       if (!(after || spent || response.status === 429) || attempt === 2) {
         const reason = { 401: "GitHub did not accept the sign-in", 404: "not found on GitHub", 422: "not found on GitHub, or it is private" };
+        if (method === "POST") throw Object.assign(new Error(refusal(response.status, text)), { status: response.status });
         throw Object.assign(new Error(reason[response.status] ?? `GitHub answered with error ${response.status}`), { status: response.status });
       }
       const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000 - Date.now();
       await this.wait(Math.min(Math.max(after ? after * 1000 : reset, 1000), 90_000));
     }
   }
+
+  me() {
+    if (!this.token) throw new Error("Sign in to GitHub first");
+    return this.#api("user");
+  }
+
+  async graphql(query, variables) {
+    const { data, errors } = await this.#api("graphql", "POST", { query, variables });
+    if (!data) throw new Error(`GitHub could not answer. ${errors?.[0]?.message ?? ""}`.trim());
+    return data;
+  }
+
+  repo = repo => this.#api(`repos/${repo}`);
+  issue = (repo, number) => this.#api(`repos/${repo}/issues/${number}`);
+  fork = repo => this.#api(`repos/${repo}/forks`, "POST", { default_branch_only: true });
+  pullsFrom = (repo, head) => this.#api(`repos/${repo}/pulls?${new URLSearchParams({ head, state: "all" })}`);
+  openPull = (repo, pull) => this.#api(`repos/${repo}/pulls`, "POST", pull);
 
   search(query, page = 1) {
     return this.#api(`search/issues?${new URLSearchParams({ q: query, sort: "created", per_page: 100, page })}`);

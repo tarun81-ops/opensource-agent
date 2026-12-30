@@ -3,11 +3,13 @@ import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import { findProgram } from "./programs.js";
-import { follow, git, Workspace } from "./workspace.js";
+import { follow, git, gitWith, Workspace } from "./workspace.js";
 
 const list = text => text.split("\0").filter(Boolean);
 
 const run = promisify(execFile);
+// Anything else in a copy's settings could send the sign-in or the code to another place.
+const PLAIN_SETTING = /^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf)|extensions\.\w+|remote\.origin\.(url|fetch|promisor|partialclonefilter)|branch\..+\.(remote|merge))$/i;
 const decode = text => Buffer.from(text, "latin1").toString();
 
 function readPart(raw) {
@@ -67,13 +69,33 @@ export class Copies extends Workspace {
     return target;
   }
 
-  /** Local only. The pull request step will set the real author and message. */
+  /** Local only. Sending it sets the real author and message. */
   async keep(repo, message) {
     const folder = this.folder(repo);
     const base = (await git(folder, "rev-parse", "HEAD")).trim();
     await git(folder, "-c", "user.name=Contributions", "-c", "user.email=contributions@localhost", "-c", "commit.gpgsign=false",
       "commit", "--quiet", "--no-verify", "-m", message);
     return { base, commit: (await git(folder, "rev-parse", "HEAD")).trim() };
+  }
+
+  /** The same change with the person as its author. Trying again gives the same commit. */
+  async signed(repo, { base, commit }, { name, email }, message) {
+    const folder = this.folder(repo);
+    const date = (await git(folder, "show", "--no-patch", "--format=%cI", commit)).trim();
+    const person = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email, GIT_COMMITTER_DATE: date };
+    return (await gitWith(person, folder, "commit-tree", `${commit}^{tree}`, "-p", base, "-m", message)).trim();
+  }
+
+  /** The sign-in goes in a variable, because other programs can read a command line. */
+  async push(repo, target, commit, branch, token) {
+    const folder = this.folder(repo);
+    const settings = (await git(folder, "config", "--local", "--name-only", "--list")).split("\n").filter(Boolean);
+    const strange = settings.find(name => !PLAIN_SETTING.test(name));
+    if (strange) throw new Error(`This copy has an unexpected Git setting, ${strange}, so nothing was sent`);
+    // GitHub's newest commits are needed to see how little has to be sent.
+    await git(folder, "fetch", "--quiet", "origin");
+    const secret = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader", GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}` };
+    await gitWith(secret, folder, "-c", "credential.helper=", "push", "--quiet", "--no-verify", `https://github.com/${target}.git`, `${commit}:refs/heads/${branch}`);
   }
 
   async version(repo, { base, commit }, path) {
