@@ -35,6 +35,10 @@ The dial shows the same at a glance: one coloured arc for each stage, and a ring
 
 On Windows, Docker keeps everything in one file. It uses freed space again, but the file may not get smaller right away.
 
+## When a fix does not work out
+
+The issue says why. You can write a hint, such as where the cause is or how the tests are started, and press "Try again". Claude reads it apart from the issue, as your own words, and the app also uses it to find the right code. The hint stays on this computer and goes only to the AI model.
+
 ## Opening a pull request
 
 Approve a fix, check the title and description, and press "Open pull request". The app makes your copy of the project on GitHub, sends the fix there as one commit in your name, and opens the pull request. Nothing is sent before you press the button. It refuses when the issue has been closed, when you already have an open pull request in that project, or when the description does not say that AI was used.
@@ -80,5 +84,6 @@ If you paste a link to your own fork, the app adds the original project, because
     npm run test:explorer
     npm run test:paste
     npm run test:fix
+    npm run test:hint
 
-The others open the real window and need the internet. The last one also needs Docker, and writes a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.
+The others open the real window and need the internet. The last two also need Docker, and write a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.
