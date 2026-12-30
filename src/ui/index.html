@@ -89,6 +89,7 @@
     <button data-page="workspace" title="Workspace"><svg aria-hidden="true"><use href="#i-workspace"/></svg><span>Workspace</span></button>
     <button data-page="pulls" title="Pull requests"><svg aria-hidden="true"><use href="#i-pulls"/></svg><span>Pull requests</span></button>
     <button data-page="usage" title="Usage"><svg aria-hidden="true"><use href="#i-usage"/></svg><span>Usage</span></button>
+    <button id="show-chat" title="Ask Claude (Ctrl + I)" aria-pressed="false" aria-controls="chat"><svg aria-hidden="true"><use href="#i-note"/></svg><span>Ask Claude</span></button>
     <span class="gap"></span>
     <button data-page="settings" title="Settings"><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
     <button id="lock" title="Lock (Ctrl + L)"><svg aria-hidden="true"><use href="#i-lock"/></svg><span>Lock</span></button>
@@ -234,6 +235,21 @@
     </section>
     <p id="message" role="status"></p>
   </main>
+
+  <aside id="chat" aria-labelledby="chat-title" hidden>
+    <header><h2 id="chat-title">Ask Claude</h2><button type="button" id="chat-clear" class="link" hidden>Clear</button><button type="button" id="chat-close" class="tool" aria-label="Close the chat" title="Close (Ctrl + I)">×</button></header>
+    <label class="unseen" for="chat-repo">Project to talk about</label>
+    <select id="chat-repo"></select>
+    <ol id="chat-list" tabindex="0" aria-label="Conversation" role="log"></ol>
+    <p id="chat-empty" class="quiet"></p>
+    <div id="chat-ideas"></div>
+    <p id="chat-doing" class="quiet" role="status"></p>
+    <form id="chat-form">
+      <label class="unseen" for="chat-text">Your question</label>
+      <textarea id="chat-text" rows="3" maxlength="8000" placeholder="Ask about this project"></textarea>
+      <div class="actions"><span class="quiet">Claude can read, not change</span><button type="submit" id="chat-send" class="primary">Send</button><button type="button" id="chat-stop" class="outline" hidden>Stop</button></div>
+    </form>
+  </aside>
 </div>
 
 <div id="menu" popover role="menu"></div>

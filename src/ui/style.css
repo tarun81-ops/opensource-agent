@@ -106,6 +106,30 @@ nav button, nav .brand { z-index: 1; }
 .narrow nav { padding: 16px 12px; }
 .narrow nav .brand { display: none; }
 .narrow nav button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#app.chatting { grid-template-columns: 216px minmax(0, 1fr) clamp(300px, 28vw, 420px); }
+#app.narrow.chatting { grid-template-columns: 68px minmax(0, 1fr) clamp(300px, 28vw, 420px); }
+.focus-mode #chat { display: none; }
+#show-chat[aria-pressed=true] { color: var(--ink); background: none; }
+#show-chat[aria-pressed=true] svg { color: var(--s1); }
+#chat:not([hidden]) { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-left: 1px solid var(--line); background: var(--sheet); }
+#chat > header { display: flex; align-items: center; gap: 8px; }
+#chat > header h2 { flex: 1; margin: 0; font-size: 16px; }
+#chat-repo { width: 100%; height: 40px; }
+#chat-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 14px; }
+#chat-list:empty { display: none; }
+#chat-list li { overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.6; }
+#chat-list li > strong { display: block; font-size: 13px; }
+#chat-list p { margin: 0 0 8px; white-space: pre-wrap; }
+#chat-list .person { background: var(--chosen); border-radius: 12px; padding: 10px 14px; }
+#chat-list .app { color: var(--quiet); font-size: 13.5px; }
+#chat-list code { font: 13px var(--mono); white-space: pre-wrap; padding: 0; }
+#chat-list pre { margin-bottom: 8px; padding: 10px 12px; font-size: 12.5px; }
+#chat-ideas { display: grid; gap: 8px; margin-bottom: auto; }
+#chat-ideas:empty, #chat-doing:empty { display: none; }
+#chat-ideas button { height: auto; min-height: 38px; padding-block: 8px; text-align: left; white-space: normal; }
+#chat-doing { margin: 0; overflow-wrap: anywhere; }
+#chat-text { margin: 0; font-size: 14.5px; resize: none; }
+#chat .actions { justify-content: space-between; align-items: center; margin: 10px 0 0; }
 #app > main { min-width: 0; min-height: 0; overflow-y: auto; position: relative; display: flex; flex-direction: column; }
 #message { position: sticky; bottom: 0; margin-top: auto; padding: 10px 24px; background: var(--page); border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; overflow-wrap: anywhere; }
 #message.error { color: var(--bad); }

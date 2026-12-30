@@ -26,7 +26,7 @@ function show({ rows, tokens, cost, fixes, billed }) {
       button(name, () => { all = value; drawUsage(); }, "", { attributes: { "aria-pressed": String(value === all) } }))),
     stats([fixes, fixes === 1 ? "fix" : "fixes", fixes], [short.format(tokens), "tokens"], [money(cost), "at API prices"]),
     rows.length ? sheet(...rows.map(run => row({
-      title: run.id ? run.title : "Rating issues", detail: run.id ? `${run.repo} #${run.number}. ${RESULTS[run.result] ?? ""}.` : `${number.format(run.runs)} ${run.runs === 1 ? "check" : "checks"} for new issues`, key: run.id || "rate",
+      title: run.kind === "chat" ? "Chat with Claude" : run.id ? run.title : "Rating issues", detail: run.kind === "chat" ? `${run.repo}. ${number.format(run.runs)} ${run.runs === 1 ? "question" : "questions"}` : run.id ? `${run.repo} #${run.number}. ${RESULTS[run.result] ?? ""}.` : `${number.format(run.runs)} ${run.runs === 1 ? "check" : "checks"} for new issues`, key: run.id || "rate",
     }, ...amounts(run)))) : make("p", { className: "quiet empty" }, "Nothing yet. What Claude uses is counted from the first check for new issues."),
     make("p", { className: "quiet note" }, [
       billed > 0 && `About ${money(billed)} of this was paid with your OpenRouter credits.`,

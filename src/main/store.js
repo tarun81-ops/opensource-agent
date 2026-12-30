@@ -35,6 +35,7 @@ export class Store {
   usage = [];
   ai = { use: "claude", key: "", model: null };
   setups = {};
+  chats = {};
   settings = { lockAfter: 10, lockOnSleep: true, setupLimit: 10, atOnce: 3 };
 
   constructor(folder, key) {
@@ -54,19 +55,20 @@ export class Store {
     rmSync(readable, { force: true });
   }
 
-  #take({ repos, issues, plans = {}, usage = [], ai, setups = {}, settings = {} }) {
+  #take({ repos, issues, plans = {}, usage = [], ai, setups = {}, chats = {}, settings = {} }) {
     this.issues = issues.map(cutOff);
     this.repos = repos;
     this.plans = plans;
     this.usage = usage;
     this.setups = setups;
+    this.chats = chats;
     if (ai) this.ai = ai;
     for (const name of Object.keys(SETTINGS)) if (SETTINGS[name].includes(settings[name])) this.settings[name] = settings[name];
   }
 
   #save() {
-    const { repos, issues, plans, usage, ai, setups, settings } = this;
-    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, usage, ai, setups, settings }))));
+    const { repos, issues, plans, usage, ai, setups, chats, settings } = this;
+    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, usage, ai, setups, chats, settings }))));
   }
 
   set(name, value) {
@@ -97,6 +99,13 @@ export class Store {
     if (keys.length) this.#save();
   }
 
+  /** Keeps a project's conversation, unless the project was removed meanwhile. */
+  setChat(repo, messages) {
+    if (!this.repos.includes(repo)) return;
+    this.chats[repo] = messages;
+    this.#save();
+  }
+
   addRepo(name) {
     if (this.repos.some(repo => repo.toLowerCase() === name.toLowerCase())) return;
     this.repos.push(name);
@@ -107,6 +116,7 @@ export class Store {
     this.repos = this.repos.filter(repo => repo !== name);
     this.issues = this.issues.filter(issue => issue.repo !== name);
     delete this.notes[name];
+    delete this.chats[name];
     this.#save();
   }
 

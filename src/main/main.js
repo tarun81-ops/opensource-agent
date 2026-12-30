@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
@@ -7,6 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, powerMonitor, protocol, session, shell } from "electron";
 import { Account } from "./account.js";
+import { about, Chats, named } from "./chat.js";
 import * as claude from "./claude.js";
 import { Copies } from "./copies.js";
 import { collect, easiestFirst } from "./finder.js";
@@ -19,7 +20,7 @@ import { Sandbox } from "./sandbox.js";
 import { recheck, solve } from "./solver.js";
 import { stopped, Store } from "./store.js";
 import { Terminals } from "./terminals.js";
-import { Spending, Trail } from "./trail.js";
+import { readEvent, Spending, Trail } from "./trail.js";
 import { monthStart, summary } from "./usage.js";
 import { Workspace } from "./workspace.js";
 
@@ -35,7 +36,7 @@ const run = promisify(execFile);
 // Many models on OpenRouter remember much less than Claude, so they get a shorter overview of a project.
 const SMALL_ROOM = 80_000;
 const WAIT = 10_000;
-let window, account, store, workspace, copies, terminals, pause, checking, starting, leaving, lockTimer, sending;
+let window, account, store, chats, workspace, copies, terminals, pause, checking, starting, leaving, lockTimer, sending;
 /** The fixes being written now, by issue. */
 const fixes = new Map();
 let locked = true;
@@ -248,6 +249,38 @@ function pauseFixes(id) {
 
 const allStopped = () => Promise.allSettled([checking, starting?.done, ...[...fixes.values()].map(({ done }) => done)]);
 
+/** While a fix is being written, Claude reads the copy it is written in, and otherwise the person's own folder. */
+async function folderFor(repo) {
+  const writing = [...fixes.values()].some(fix => fix.repo === repo && fix.trail) && copies.folder(repo);
+  return writing && existsSync(writing) ? writing : workspace.open(repo);
+}
+const MAX_VIEW = 4000;
+function viewed({ path, selection } = {}) {
+  return typeof path === "string" && path ? { path: path.slice(0, 500), selected: typeof selection === "string" && selection ? selection.slice(0, MAX_VIEW) : undefined } : undefined;
+}
+const READS = { read: "Reading", search: "Searching for" };
+const openChats = () => new Chats({
+  store, folder: folderFor,
+  show: repo => locked || send("chat", chats.state(repo)),
+  facts: (repo, view, question) => {
+    const live = [...fixes.values()].find(fix => fix.repo === repo)?.trail?.snapshot();
+    const issues = easiestFirst(store.issues);
+    return { ...about({ repo, issues, live, view: viewed(view) }), named_issues: named(question, repo, issues) };
+  },
+  ask: async (request, { repo, signal, tell }) => {
+    const through = router(), spending = new Spending(through?.prices), began = Date.now();
+    try {
+      return await claude.chat(request, { signal, router: through, watch: (event, folder) => {
+        spending.add(event);
+        const step = readEvent(event, folder).findLast(({ kind }) => READS[kind]);
+        if (step) tell(`${READS[step.kind]} ${step.text}`);
+      } });
+    } finally {
+      store.addUsage({ kind: "chat", repo, ...spending.total, time: Date.now() - began, billed: Boolean(through) });
+    }
+  },
+});
+
 const shelf = () => new Sandbox(undefined, undefined, undefined, store);
 
 const findIssue = id => {
@@ -265,7 +298,10 @@ function unlock(key) {
   store ??= new Store(app.getPath("userData"), key);
   locked = false;
   lastUsed = Date.now();
-  if (opened) work(true);
+  if (opened) {
+    chats = openChats();
+    work(true);
+  }
   refresh();
 }
 
@@ -310,7 +346,7 @@ const entrance = {
     pause?.abort();
     if (store) pauseFixes();
     terminals.closeAll();
-    await allStopped();
+    await Promise.all([allStopped(), chats?.end()]);
     store = undefined;
     const folder = app.getPath("userData");
     await rm(join(folder, "contributions.dat"), { force: true });
@@ -336,6 +372,7 @@ const actions = {
   removeRepo(repo) {
     if (store.issues.some(issue => issue.repo === known(repo) && issue.status === "solving")) throw new Error("Pause the work first");
     terminals.close(repo);
+    chats.end(repo);
     store.removeRepo(repo);
     refresh();
   },
@@ -414,6 +451,10 @@ const actions = {
   async viewPull(repo, number) {
     if (isRepo(repo) && Number.isInteger(number)) await shell.openExternal(`https://github.com/${repo}/pull/${number}`);
   },
+  chat: repo => chats.state(known(repo)),
+  askClaude: (repo, question, view) => chats.send(known(repo), question, view ?? undefined),
+  stopChat: repo => chats.stop(known(repo)),
+  clearChat: repo => chats.clear(known(repo)),
   usage: all => summary(store.usage, all === true ? 0 : monthStart()),
   models: () => models(net.fetch),
   async setAi({ use, key, model } = {}) {
@@ -532,7 +573,7 @@ else {
       await closed;
     }
     terminals?.closeAll();
-    await Promise.allSettled([...working, allStopped()]);
+    await Promise.allSettled([...working, allStopped(), chats?.end()]);
     leaving = "ready";
     app.quit();
   });

@@ -2,24 +2,28 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./style.css";
 import { isDark, setTheme, theme } from "./theme.js";
+import { chatAbout, forgetChats, reloadChat, setChatRepos, setUpChat, showChat } from "./chat.js";
 import { Dial } from "./dial.js";
 import { $, api, attempt } from "./dom.js";
 import { closeGate, openGate } from "./gate.js";
 import { moveSide, movePanel, resetLayout, toggleFocus, togglePanel, toggleSide } from "./layout.js";
 import { draw, drawLive, go, setUpPages, state } from "./pages.js";
 import { pick } from "./picker.js";
-import { enterWorkspace, openProject, saveAll, setRepos, workspaceCommands, workspaceKey } from "./workspace.js";
+import { enterWorkspace, openProject, saveAll, setRepos, viewing, workspaceCommands, workspaceKey } from "./workspace.js";
 
 let entered = false;
 
 function show(next) {
-  setRepos(next.repos.map(repo => repo.name));
+  const names = next.repos.map(repo => repo.name);
+  setRepos(names);
+  setChatRepos(names);
   draw(next);
 }
 
 async function enter() {
   show(await api.state());
   $("app").hidden = false;
+  reloadChat();
   if (!entered) go("home");
   entered = true;
 }
@@ -32,6 +36,7 @@ async function lock() {
 
 async function openInWorkspace(repo) {
   go("workspace");
+  chatAbout(repo);
   await openProject(repo);
 }
 
@@ -39,13 +44,15 @@ const gateDial = new Dial();
 $("gate-dial").append(gateDial.element);
 gateDial.set({ done: true });
 setTimeout(() => gateDial.wave(), 500);
-setUpPages({ openProject: openInWorkspace });
+setUpChat(viewing);
+setUpPages({ openProject: openInWorkspace, chatAbout, askAbout: repo => { chatAbout(repo); showChat(true); } });
+$("project").addEventListener("change", () => chatAbout($("project").value));
 new MutationObserver(() => { if (!$("workspace").hidden) enterWorkspace(); }).observe($("workspace"), { attributeFilter: ["hidden"] });
 $("lock").addEventListener("click", () => attempt(lock));
 api.on("state", show);
 api.on("live", drawLive);
 api.on("locking", () => attempt(lock));
-api.on("locked", closeGate);
+api.on("locked", () => { forgetChats(); closeGate(); });
 
 function commands() {
   const here = !$("workspace").hidden;
@@ -62,6 +69,7 @@ function commands() {
     { text: `Use the ${isDark() ? "light" : "dark"} look`, run: () => { setTheme(isDark() ? "light" : "dark"); $("theme").value = theme; } },
     ...state.repos.map(({ name }) => ({ text: `Open ${name}`, note: "project", run: () => openInWorkspace(name) })),
     state.checking ? { text: "Pause checking", run: () => attempt(() => api.pause()) } : { text: "Check for new issues", run: () => attempt(() => api.start()) },
+    { text: "Ask Claude", note: "Ctrl+I", run: () => showChat(true) },
     { text: "Lock the app", note: "Ctrl+L", run: () => attempt(lock) },
   ];
 }
@@ -74,6 +82,7 @@ function command(event) {
   } else if (here && !event.shiftKey && (key === "j" || event.code === "Backquote")) togglePanel();
   // The shell in the terminal needs the other keys itself.
   else if (event.target.closest?.("#terminal")) return false;
+  else if (key === "i" && !event.shiftKey) showChat();
   else if (key === "l" && !event.shiftKey) attempt(lock);
   else if (here && key === "b" && !event.shiftKey) toggleSide();
   else return here && workspaceKey(event);
@@ -91,7 +100,7 @@ addEventListener("keydown", event => {
   if (event.key !== "F6" || $("app").hidden || document.querySelector("dialog[open]")) return;
   event.preventDefault();
   event.stopPropagation();
-  const areas = [...document.querySelectorAll("nav, #app section.page:not([hidden]), #workspace > header, #side, #bar, #editor, #terminal")];
+  const areas = [...document.querySelectorAll("nav, #app section.page:not([hidden]), #workspace > header, #side, #bar, #editor, #terminal, #chat")];
   const step = event.shiftKey ? -1 : 1;
   const start = areas.findIndex(area => area.contains(document.activeElement));
   for (let moved = 1; moved <= areas.length; moved++) {

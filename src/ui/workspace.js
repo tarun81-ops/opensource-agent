@@ -405,6 +405,14 @@ export function setRepos(names) {
   drawEditor();
 }
 
+/** The open file and what is selected in it, for a question about this project. */
+export function viewing(repo) {
+  const item = files.get(file);
+  if (item?.repo !== repo || $("workspace").hidden) return;
+  const range = $("code-view").hidden ? null : editor.getSelection();
+  return { path: item.path, selection: range && item.model.getValueInRange(range) };
+}
+
 export const saveAll = () => Promise.all([...files.keys()].map(save));
 
 /** A terminal needs its real size, so it opens when the page is first seen. */

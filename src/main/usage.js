@@ -12,7 +12,7 @@ export function summary(records, since = 0) {
   const groups = new Map();
   for (const run of records) {
     if (run.at < since) continue;
-    const key = run.kind === "rate" ? "" : run.id;
+    const key = run.kind === "rate" ? "" : run.kind === "chat" ? `chat ${run.repo}` : run.id;
     const group = groups.get(key) ?? { ...run, id: key, runs: 0, tokens: 0, cost: 0, time: 0, steps: 0, limit: 0, billed: 0 };
     for (const name of ["tokens", "cost", "time", "steps", "limit"]) group[name] += run[name];
     if (run.billed) group.billed += run.cost;

@@ -30,7 +30,7 @@ const LABELS = {
 const NAV = { issue: "issues", review: "issues", send: "pulls" };
 
 export let state = { repos: [], issues: [], lives: [] };
-let page = "home", issueId = null, group = "ready", only = "", shown = SHOWN, openProject = () => {};
+let page = "home", issueId = null, group = "ready", only = "", shown = SHOWN, openProject = () => {}, chatAbout = () => {}, askAbout = () => {};
 const open = new Set();
 
 const issueById = id => state.issues.find(issue => issue.id === id);
@@ -49,6 +49,7 @@ export function go(next, id = issueId) {
     else item.removeAttribute("aria-current");
   }
   $("app").classList.toggle("narrow", page === "workspace");
+  if (["issue", "review", "send"].includes(page) && issueById(id)) chatAbout(issueById(id).repo);
   $("app").querySelector("main").scrollTop = 0;
   moveMark();
   drawPage(true);
@@ -181,6 +182,7 @@ function drawIssue() {
     make("div", { className: "sheet pad report" }, issue.body || "No description"),
     issue.guide && make("p", { className: "quiet" }, `The project’s rules for contributors are in ${issue.guide}.`),
     make("div", { className: "actions" }, button("View on GitHub", () => attempt(() => api.viewIssue(id))),
+      button("Ask Claude", () => askAbout(repo)),
       button("Open project", () => openProject(repo)),
       ["solving", "waiting"].includes(status) ? button("Pause", () => attempt(() => api.pauseFix(id)))
         : button(status === "skipped" ? "Bring back" : "Set aside", () => attempt(() => api.setSkipped(id, status !== "skipped"))))));
@@ -245,7 +247,7 @@ export function drawLive(live) {
 }
 
 export function setUpPages(actions) {
-  openProject = actions.openProject;
+  ({ openProject, chatAbout, askAbout } = actions);
   for (const item of document.querySelectorAll("nav [data-page]")) item.addEventListener("click", () => go(item.dataset.page));
   homeDial = new Dial(homeMiddle.value, homeMiddle.name);
   $("home-dial").append(homeDial.element);

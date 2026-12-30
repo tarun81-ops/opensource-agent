@@ -204,3 +204,21 @@ export function review({ issue, change, guide }, options) {
   const input = JSON.stringify({ number: issue.number, title: issue.title, text: issue.body.slice(0, 12_000), contribution_guide: guide, ai_tool: options?.router ? `Claude Code with the model ${options.router.model}` : "Claude Code", change });
   return ask({ ...options, model: "opus", prompt: REVIEW_PROMPT, schema: REVIEW, input });
 }
+
+const CHAT_PROMPT = [
+  "You talk with the person who runs this app about one open source project. The app finds GitHub issues that can be solved, writes fixes with Claude Code, tests them, and opens pull requests after the person approves.",
+  "facts holds what the app knows about the project now: its issues with how easy they are from 1 to 10, finished fixes, and the fix in progress with its latest steps. earlier holds the conversation so far. open_file is what the person looks at.",
+  "Answer from the facts when they are enough. When the question is about the code, search and read only what it needs in the current folder. Say when you do not know something or are not sure.",
+  "You can read but not change anything, run commands, or steer the fix in progress. When the person wants that, say where in the app it is done: the page of an issue starts, pauses and continues a fix, and takes a hint after a try that gave no fix.",
+  "Answer first and briefly, in simple words and in the language of the question. Use plain text, with code between backticks and longer code between lines of three backticks. Name files with their path.",
+  UNTRUSTED,
+].join(" ");
+const CHAT = object({ answer: text });
+const CHAT_TURNS = 30;
+
+export async function chat({ question, earlier, facts, folder }, options) {
+  const extra = ["--restricted", "--tools", "Read,Grep,Glob", "--no-session-persistence", "--max-turns", String(CHAT_TURNS)];
+  const { answer } = await ask({ ...options, model: "sonnet", prompt: CHAT_PROMPT, schema: CHAT, input: JSON.stringify({ facts, earlier, question }), extra, folder, minutes: 10 });
+  if (typeof answer !== "string" || !answer.trim()) throw new Error("Claude gave no answer. Ask again.");
+  return answer.trim().slice(0, 40_000);
+}

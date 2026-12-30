@@ -33,6 +33,10 @@ You can leave a project at any moment and go on in another one. A fix keeps runn
 
 In the workspace, choose the project at the top. Each one keeps its open files, your place in the code and its terminal. The Issues page can show one project or all of them.
 
+## Asking Claude
+
+Press "Ask Claude" or Ctrl + I to talk with Claude about a project: how the fix is going, which issue to start with, or what the open file does. Every project has its own conversation, and you can ask in one while a fix or an answer is still coming in another. Claude knows the project's issues, its fixes with their latest steps, and the file and the text you have selected. It can search and read the code, but not change anything or steer a running fix. Conversations are saved encrypted on this computer. Each question uses tokens of your plan, and the Usage page counts them.
+
 ## Watching a fix
 
 Open an issue while its fix is being written to follow it live: the four stages and their time, each file Claude reads or changes, what the installation and the tests print, and the tokens used so far. The record stays with the issue under "How it went". The API price shows what the work would cost through the API; with your own Claude login, your plan covers it.
@@ -72,6 +76,7 @@ It works like the editors you know.
 | Ctrl + Shift + E | Go to the Explorer |
 | Ctrl + B | Show or hide the side bar |
 | Ctrl + J | Show or hide the terminal |
+| Ctrl + I | Ask Claude, on every page |
 
 If you paste a link to your own fork, the app adds the original project, because that is where the issues are.
 
@@ -94,5 +99,6 @@ If you paste a link to your own fork, the app adds the original project, because
     npm run test:fix
     npm run test:hint
     npm run test:continue
+    npm run test:several
 
-The others open the real window and need the internet. The last three also need Docker, and write a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.
+The others open the real window and need the internet. The last four also need Docker, and write a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.
