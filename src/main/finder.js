@@ -67,9 +67,13 @@ export function mentionedIssues(pulls, repo) {
   return new Set([...text.matchAll(pattern)].map(match => Number(match[1] ?? match[2])));
 }
 
+const visible = text => text.replace(/<!--[^]*?-->/g, "").trim();
+/** Some bots put only a hidden comment in the title. */
+const titleOf = ({ title, body, number }) => visible(title) || visible((body ?? "").slice(0, READ_LIMIT)).split(/\r?\n/)[0].slice(0, 120) || `Issue ${number}`;
+
 export async function collect(github, repo) {
   const project = await readProject(github, repo);
-  const issues = await github.searchAll(`repo:${repo} is:issue is:open no:assignee -linked:pr`);
+  const issues = (await github.searchAll(`repo:${repo} is:issue is:open no:assignee -linked:pr`)).map(issue => ({ ...issue, title: titleOf(issue) }));
   const taken = mentionedIssues(await github.searchAll(`repo:${repo} is:pr is:open`), repo);
   const sorted = issues.flatMap(issue => {
     const kind = group(issue);

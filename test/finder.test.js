@@ -69,6 +69,13 @@ test("collecting sorts issues and leaves out taken ones", async () => {
   assert.equal(complete, true);
 });
 
+test("a title that is only a hidden comment gives way to the first line of the text", async () => {
+  const hidden = "<!-- bot:v=1 -->";
+  const { issues } = await collect(fakeGitHub({ issues: [issue({ title: hidden, body: `${hidden}\r\n<!-- more -->\r\nThe parser drops the last line. ${BODY}` }), issue({ number: 2, title: hidden, body: hidden })] }), "a/b");
+  assert.match(issues.find(({ number }) => number === 1).title, /^The parser drops the last line/);
+  assert.equal(issues.find(({ number }) => number === 2).title, "Issue 2");
+});
+
 test("a project that bans AI is left to the person", async () => {
   const { issues } = await collect(fakeGitHub({ issues: [issue()], files: { "AI_POLICY.md": "AI is prohibited." } }), "a/b");
   assert.deepEqual(issues.map(item => item.status), ["by_hand"]);
