@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { open, replaceFile, seal } from "./crypto.js";
+import { record } from "./usage.js";
 
 const SETTINGS = { lockAfter: [10, 30, 60], lockOnSleep: [true, false] };
 const unfinished = issue => issue.status === "solving" || issue.status === "waiting";
@@ -20,6 +21,8 @@ export class Store {
   issues = [];
   notes = {};
   plans = {};
+  usage = [];
+  ai = { use: "claude", key: "", model: null };
   settings = { lockAfter: 10, lockOnSleep: true };
 
   constructor(folder, key) {
@@ -39,21 +42,35 @@ export class Store {
     rmSync(readable, { force: true });
   }
 
-  #take({ repos, issues, plans = {}, settings = {} }) {
+  #take({ repos, issues, plans = {}, usage = [], ai, settings = {} }) {
     this.issues = issues.map(stopped);
     this.repos = repos;
     this.plans = plans;
+    this.usage = usage;
+    if (ai) this.ai = ai;
     for (const name of Object.keys(SETTINGS)) if (SETTINGS[name].includes(settings[name])) this.settings[name] = settings[name];
   }
 
   #save() {
-    const { repos, issues, plans, settings } = this;
-    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, settings }))));
+    const { repos, issues, plans, usage, ai, settings } = this;
+    replaceFile(this.path, seal(this.key, "data", Buffer.from(JSON.stringify({ repos, issues, plans, usage, ai, settings }))));
   }
 
   set(name, value) {
     if (!Object.hasOwn(SETTINGS, name) || !SETTINGS[name].includes(value)) throw new Error("That is not a setting");
     this.settings[name] = value;
+    this.#save();
+  }
+
+  setAi(changes) {
+    const next = { ...this.ai, ...changes };
+    if (!next.key || !next.model) next.use = "claude";
+    this.ai = next;
+    this.#save();
+  }
+
+  addUsage(run) {
+    this.usage = record(this.usage, run);
     this.#save();
   }
 
