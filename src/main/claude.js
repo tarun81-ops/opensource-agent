@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { environment } from "./openrouter.js";
 import { findProgram } from "./programs.js";
 
 // A key left in the environment would be billed instead of the Claude login.
@@ -47,13 +48,13 @@ export function childEnv(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !PRIVATE.includes(key)));
 }
 
-async function runClaude(args, input, { signal, folder, minutes = 5, watch } = {}) {
+async function runClaude(args, input, { signal, folder, minutes = 5, watch, router } = {}) {
   const cwd = folder ?? await mkdtemp(join(tmpdir(), "contributions-"));
   try {
     return await new Promise((resolve, reject) => {
       const limit = AbortSignal.timeout(minutes * 60_000);
       const child = spawn(findProgram("claude"), args, {
-        cwd, env: childEnv(), windowsHide: true, signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        cwd, env: { ...childEnv(), ...(router && environment(router.key, router.model, router.folder)) }, windowsHide: true, signal: signal ? AbortSignal.any([signal, limit]) : limit,
       });
       let stdout = "", rest = "";
       const take = line => {
@@ -86,7 +87,7 @@ const stopWork = message => Object.assign(new Error(message), { stop: true });
 
 async function ask({ model, prompt, schema, input, extra = NO_TOOLS, run = runClaude, ...options }) {
   const args = [
-    "-p", "--model", model, "--safe-mode", "--strict-mcp-config", ...extra,
+    "-p", "--model", options.router?.model ?? model, "--safe-mode", "--strict-mcp-config", ...extra,
     "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--system-prompt", prompt, "--json-schema", JSON.stringify(schema),
   ];
   let reply;
@@ -100,6 +101,7 @@ async function ask({ model, prompt, schema, input, extra = NO_TOOLS, run = runCl
   if (reply.subtype === "error_max_turns") throw new Error("Claude used all its requests without finishing.");
   if (reply.is_error || !reply.structured_output) {
     const message = String(reply.result ?? "no answer").slice(0, 200);
+    if (options.router) throw stopWork(/credit|402|balance|budget/i.test(message) ? "Your OpenRouter credits are used up. Add credits, or choose a free model in Settings." : `${options.router.model} on OpenRouter stopped: ${message}`);
     if (/log ?in|logged in|sign|authenticat/i.test(message)) {
       throw stopWork("Claude Code is not signed in. Type claude in the terminal below, sign in, then try again.");
     }
@@ -180,12 +182,12 @@ const REVIEW_PROMPT = [
   "You are the last check before a person reads a change to an open source project. You see the issue and the change, and you did not write it.",
   "The project's tests already pass. Look for: a cause that is not really fixed, broken behaviour, missing or weakened tests, unrelated edits, unsafe code, and comments that only describe the code.",
   "ok is true only when a careful maintainer would have nothing to correct. Otherwise list each problem in one sentence that says what to do. Do not list matters of taste.",
-  "When ok, write a pull request title and a short plain text: what was wrong, what changed, how it was tested, a line that closes the issue by number, and an open statement that AI (Claude Code) was used.",
+  "When ok, write a pull request title and a short plain text: what was wrong, what changed, how it was tested, a line that closes the issue by number, and an open statement that the AI tool named in ai_tool was used.",
   UNTRUSTED,
 ].join(" ");
 const REVIEW = object({ ok: flag, problems: { type: "array", items: text }, title: text, text });
 
 export function review({ issue, change, guide }, options) {
-  const input = JSON.stringify({ number: issue.number, title: issue.title, text: issue.body.slice(0, 12_000), contribution_guide: guide, change });
+  const input = JSON.stringify({ number: issue.number, title: issue.title, text: issue.body.slice(0, 12_000), contribution_guide: guide, ai_tool: options?.router ? `Claude Code with the model ${options.router.model}` : "Claude Code", change });
   return ask({ ...options, model: "opus", prompt: REVIEW_PROMPT, schema: REVIEW, input });
 }

@@ -1,4 +1,5 @@
 import { relative, sep } from "node:path";
+import { cost } from "./openrouter.js";
 
 const MAX_ENTRIES = 300;
 const MAX_OUTPUT = 12_000;
@@ -27,6 +28,11 @@ const doing = event => event?.type === "stream_event" ? DOING[event.event?.conte
 /** Claude Code repeats a message's usage once for each piece of it, so only the last count for each message is kept. */
 export class Spending {
   #messages = new Map();
+
+  constructor(prices) {
+    this.prices = prices;
+  }
+
   #done = { tokens: 0, cost: 0 };
 
   add(event) {
@@ -34,7 +40,7 @@ export class Spending {
     if (event?.type === "assistant") this.#messages.set(event.message.id, tokens(event.message.usage));
     else if (usage) {
       this.#done.tokens += tokens(usage);
-      this.#done.cost += Number(event.total_cost_usd) || 0;
+      this.#done.cost += this.prices ? cost(usage, this.prices) : Number(event.total_cost_usd) || 0;
       this.#messages.clear();
     }
   }
@@ -53,11 +59,12 @@ export class Trail {
   #old = false;
   #doing = "";
   #heard;
-  #spending = new Spending();
+  #spending;
   #timer;
 
-  constructor(id, show, now = Date.now) {
+  constructor(id, show, now = Date.now, prices) {
     Object.assign(this, { id, show, now, started: now() });
+    this.#spending = new Spending(prices);
   }
 
   #changed() {
