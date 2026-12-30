@@ -35,6 +35,13 @@ await check(async () => {
   await page.getByRole("button", { name: "Review fix" }).click();
   await page.locator(".part").first().waitFor();
   assert.equal(await page.locator(".part").count(), 2);
+  await page.getByRole("heading", { name: "Pull request description" }).waitFor();
+  await page.locator("#review").getByText("Fixes the issue. AI (Claude Code) was used.").waitFor();
+  await page.getByText("A maintainer may ask why it is set there.").waitFor();
+  await page.getByRole("button", { name: "Copy description" }).click();
+  await page.getByRole("button", { name: "Copied" }).waitFor();
+  await page.getByRole("heading", { name: "Pull request description" }).scrollIntoViewIfNeeded();
+  await shot("18-description");
   await shot("18-review");
   await page.getByText("How it went").click();
   await page.locator("#review .feed .edit").first().waitFor();

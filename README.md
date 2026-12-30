@@ -45,6 +45,8 @@ The issue says why. You can write a hint, such as where the cause is or how the 
 
 ## Opening a pull request
 
+The page of a finished fix shows the pull request description: what was wrong, what changed and how it was tested. Under it are notes only for you, in simple words: how the change works and what a maintainer may ask. Read them before you approve, or use them to write your own text.
+
 Approve a fix, check the title and description, and press "Open pull request". The app makes your copy of the project on GitHub, sends the fix there as one commit in your name, and opens the pull request. Nothing is sent before you press the button. It refuses when the issue has been closed, when you already have an open pull request in that project, or when the description does not say that AI was used.
 
 The Pull requests page lists what you have open, merged and closed in public projects, and puts the ones where a maintainer is waiting for you on top. The Usage page shows the tokens and the API price of each fix.

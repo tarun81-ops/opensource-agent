@@ -195,9 +195,10 @@ const REVIEW_PROMPT = [
   "The project's tests already pass. Look for: a cause that is not really fixed, broken behaviour, missing or weakened tests, unrelated edits, unsafe code, and comments that only describe the code.",
   "ok is true only when a careful maintainer would have nothing to correct. Otherwise list each problem in one sentence that says what to do. Do not list matters of taste.",
   "When ok, write a pull request title and a short plain text: what was wrong, what changed, how it was tested, a line that closes the issue by number, and an open statement that the AI tool named in ai_tool was used.",
+  "Also write notes for the person who sends it and answers the maintainers, in simple words and at most 120 words: how the change works, why it is done this way, and what a maintainer may ask, with the answer. The notes are not posted. Leave title, text and notes empty when not ok.",
   UNTRUSTED,
 ].join(" ");
-const REVIEW = object({ ok: flag, problems: { type: "array", items: text }, title: text, text });
+const REVIEW = object({ ok: flag, problems: { type: "array", items: text }, title: text, text, notes: text });
 
 export function review({ issue, change, guide }, options) {
   const input = JSON.stringify({ number: issue.number, title: issue.title, text: issue.body.slice(0, 12_000), contribution_guide: guide, ai_tool: options?.router ? `Claude Code with the model ${options.router.model}` : "Claude Code", change });

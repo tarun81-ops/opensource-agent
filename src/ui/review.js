@@ -1,5 +1,5 @@
 import { pastView } from "./live.js";
-import { $, api, attempt, button, make, redraw } from "./dom.js";
+import { $, api, attempt, button, copy, make, redraw } from "./dom.js";
 
 let commit = null, parts = null;
 const rejected = new Set(), decided = new Set();
@@ -59,6 +59,11 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
     make("p", { className: "say" }, fix.summary),
     fix.rejected && make("p", { className: "quiet" }, `You left out ${fix.rejected === 1 ? "1 part" : `${fix.rejected} parts`} of the first version, so this summary may mention more than is here.`),
     ...(parts ? parts.map(part => fix.approved ? make("article", { className: "part" }, make("header", {}, make("span", { className: "path" }, part.path)), lines(part)) : partBox(part, redo)) : [make("p", { className: "quiet" }, "Loading the changes")]),
+    fix.text && make("h2", {}, "Pull request description"),
+    fix.text && make("div", { className: "sheet pad" }, make("strong", {}, fix.title), make("p", { className: "report" }, fix.text),
+      button("Copy description", event => attempt(() => copy(event.currentTarget, `${fix.title}\n\n${fix.text}`)), "outline", { key: "copy" })),
+    fix.notes && make("h2", {}, "Notes for you"),
+    fix.notes && make("div", { className: "sheet pad" }, make("p", { className: "report" }, fix.notes), make("p", { className: "quiet" }, "Only you see these. Use them to understand the change and to answer the maintainers.")),
     make("ul", { className: "facts" }, fact("Tests passed", "The project’s own tests, with no internet"), fact("Second check passed", fix.by ? `${fix.by} read the change again, without its own notes` : "Another model read the change"), fact("AI use is stated", "It is in the pull request text")),
     fix.trail && keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)),
     make("div", { className: "actions" }, ...actions),

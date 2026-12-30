@@ -93,5 +93,7 @@ export function drawSend(issue, fresh, go) {
   redraw($("send"),
     button("Back to the fix", () => go("review", id), "link", { key: "back" }),
     make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, "Check the pull request"), make("p", { className: "lead" }, `${repo} #${number}`))),
-    form);
+    form,
+    fix.notes && make("h2", {}, "Notes for you"),
+    fix.notes && make("p", { className: "sheet pad report" }, fix.notes));
 }

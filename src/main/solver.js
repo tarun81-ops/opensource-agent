@@ -217,7 +217,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
         const review = await claude.review({ issue, change: change.diff, guide });
         if (review.ok) {
           const saved = await copies.keep(repo, review.title || issue.title);
-          return { status: "fixed", fix: { ...saved, part, files: change.files, cause: answer.cause, summary: answer.summary, tests: plan.test, title: review.title, text: review.text, note: unproven(tracked, change.files, part) } };
+          return { status: "fixed", fix: { ...saved, part, files: change.files, cause: answer.cause, summary: answer.summary, tests: plan.test, title: review.title, text: review.text, notes: review.notes, note: unproven(tracked, change.files, part) } };
         }
         found = review.problems.length ? review.problems : ["The final check was not satisfied."];
         reason = found.join(" ");
@@ -262,7 +262,7 @@ export async function recheck({ issue, copies, sandbox, claude, plans, log, sign
     const saved = await copies.keep(repo, review.title || issue.title);
     const all = (await copies.parts(repo, fix)).length;
     done = true;
-    return { status: "fixed", keep: undefined, fix: { ...fix, ...saved, files: change.files, title: review.title, text: review.text, note: unproven(await copies.tracked(repo), change.files, fix.part), rejected: (fix.rejected ?? 0) + all - keep.length } };
+    return { status: "fixed", keep: undefined, fix: { ...fix, ...saved, files: change.files, title: review.title, text: review.text, notes: review.notes, note: unproven(await copies.tracked(repo), change.files, fix.part), rejected: (fix.rejected ?? 0) + all - keep.length } };
   } catch (error) {
     signal?.throwIfAborted();
     if (error.stop) throw error;
