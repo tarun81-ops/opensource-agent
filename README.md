@@ -9,7 +9,7 @@ For an issue that is ready, it can write the fix: Claude Code reads the code and
 - Node 22 or newer, and git
 - [Claude Code](https://claude.com/claude-code), signed in. It rates the issues with your own login. Without it, issues are sorted but not rated.
 - [Docker](https://www.docker.com/products/docker-desktop/), running. Only needed to write fixes.
-- Optional: the GitHub CLI (`gh`), signed in, so GitHub allows more requests per hour.
+- To open pull requests: a GitHub sign-in on this computer. The easiest way is the [GitHub CLI](https://cli.github.com): run `gh auth login` once. It also lets GitHub answer more requests per hour.
 
 ## Start
 
@@ -31,6 +31,18 @@ The first time, you choose a name and a password, and get a recovery code. Keep 
 
 Open an issue while its fix is being written to follow it live: the four stages and their time, each file Claude reads or changes, what the installation and the tests print, and the tokens used so far. The record stays with the issue under "How it went". The API price shows what the work would cost through the API; with your own Claude login, your plan covers it.
 
+The dial shows the same at a glance: one coloured arc for each stage, and a ring that fills once a minute. What a project needs is installed only once. The app keeps the three newest tested setups, so the next issue starts without installing.
+
+## Opening a pull request
+
+Approve a fix, check the title and description, and press "Open pull request". The app makes your copy of the project on GitHub, sends the fix there as one commit in your name, and opens the pull request. Nothing is sent before you press the button. It refuses when the issue has been closed, when you already have an open pull request in that project, or when the description does not say that AI was used.
+
+The Pull requests page lists what you have open, merged and closed in public projects, and puts the ones where a maintainer is waiting for you on top. The Usage page shows the tokens and the API price of each fix.
+
+## Using another AI model
+
+Settings, AI model: use your Claude login, or an [OpenRouter](https://openrouter.ai) key with any model that can use tools. Open source and free ones are marked. The key is encrypted with your password, sent only to OpenRouter, and never shown again. Claude Code still does the work with these models, but it is made for Claude, so they may finish fewer fixes. OpenRouter bills you for models that are not free.
+
 ## The workspace
 
 It works like the editors you know.
@@ -51,12 +63,12 @@ If you paste a link to your own fork, the app adds the original project, because
 
 ## Limits
 
-- It reads GitHub only. It cannot post, push or open a pull request.
+- It does not post comments. Copy the question for the maintainers and paste it on the issue yourself.
 - Fixes work for any project whose tests can run in a Linux container. Tried on real projects in Python, JavaScript and TypeScript, Go, Rust, Java, Ruby, PHP, C# and C. C++, Kotlin, Elixir, Dart, Swift, Perl, Haskell and Julia are allowed but not tried yet.
 - Tests that need PostgreSQL, MySQL, MariaDB, Redis or MongoDB get their own empty database for each run. Other services do not work.
 - Android, iPhone, Mac, Windows-only and Unity projects cannot be tested here. The app says so and writes no fix. When a project's setup fails, the reason is kept, so the next issue does not spend tokens on it again.
 - It works on one fix per project at a time.
-- The Claude steps have been tested with a stand-in, not yet with a real login.
+- The Claude, OpenRouter and pull request steps have been tested with stand-ins, not yet with real accounts.
 - Tested on Linux. Mac and Windows have not been tried.
 
 ## Tests
