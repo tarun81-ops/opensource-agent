@@ -1,5 +1,5 @@
 import { drawAi, setUpAi } from "./ai.js";
-import { $, api, attempt, button, copy, make, onSubmit, redraw, row, sheet, tag, tell } from "./dom.js";
+import { $, api, attempt, button, make, onSubmit, redraw, row, sheet, tag, tell } from "./dom.js";
 import { Dial } from "./dial.js";
 import { clock, keepPlace, liveView, pastView, STAGES, updateLive } from "./live.js";
 import { arrive } from "./motion.js";
@@ -9,7 +9,6 @@ import { drawStorage, setUpStorage } from "./storage.js";
 import { setTheme, theme } from "./theme.js";
 import { drawUsage } from "./usage.js";
 
-const ASK = "Hi, I would like to work on this issue. I plan to use an AI tool (Claude Code) to help write the change, and I will review and test it myself. Is it OK if I take it?";
 const SHOWN = 30;
 const REASONS = {
   unrated: "This has not been rated yet. Check for new issues to rate it.",
@@ -148,7 +147,6 @@ function drawIssue() {
   const issue = issueById(issueId);
   if (!issue) return go("issues");
   const { id, status, repo, fix } = issue;
-  const view = button("View on GitHub", () => attempt(() => api.viewIssue(id)));
   const parts = [];
   if (status === "stuck") {
     parts.push(
@@ -156,14 +154,7 @@ function drawIssue() {
       make("label", {}, "A hint for Claude, if you have one", hintBox(issue)),
       make("div", { className: "actions" }, button("Try again", () => attempt(async () => { await api.fixIssue(id, draft.text); draft = {}; }), "primary")));
   }
-  if (status === "queued" || status === "stuck") parts.push(
-    make("h2", {}, "Ask first"),
-    make("div", { className: "sheet pad" }, make("p", {}, ASK),
-      make("div", { className: "actions" }, button("Copy comment", event => attempt(() => copy(event.target, ASK))), view)));
-  if (status === "queued") parts.push(
-    make("h2", {}, "When a maintainer agrees"),
-    make("div", { className: "actions" }, button("Write the fix", () => attempt(() => api.fixIssue(id)), "primary")),
-    make("p", { className: "quiet" }, "Also fine if the project says there is no need to ask."));
+  if (status === "queued") parts.push(make("div", { className: "actions" }, button("Write the fix", () => attempt(() => api.fixIssue(id)), "primary")));
   const live = state.live?.id === id && status === "solving";
   if (fix?.trail) parts.unshift(keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)));
   keepPlace(() => redraw($("issue"),
@@ -175,7 +166,7 @@ function drawIssue() {
     make("h2", {}, "Report"),
     make("div", { className: "sheet pad report" }, issue.body || "No description"),
     issue.guide && make("p", { className: "quiet" }, `The project’s rules for contributors are in ${issue.guide}.`),
-    make("div", { className: "actions" }, status === "queued" || status === "stuck" ? null : view,
+    make("div", { className: "actions" }, button("View on GitHub", () => attempt(() => api.viewIssue(id))),
       button("Open project", () => openProject(repo)),
       ["solving", "waiting"].includes(status) ? button("Pause", () => attempt(() => api.pause()))
         : button(status === "skipped" ? "Bring back" : "Set aside", () => attempt(() => api.setSkipped(id, status !== "skipped"))))));

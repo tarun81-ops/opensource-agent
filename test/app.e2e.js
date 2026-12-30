@@ -67,14 +67,12 @@ await check(async () => {
   await nav("Issues");
   await shot("07-issues");
   await page.locator("#issue-list").getByRole("button", { name: "Open" }).first().click();
-  await page.getByRole("heading", { name: "Ask first" }).waitFor();
-  await page.getByRole("button", { name: "Copy comment" }).click();
-  await page.getByRole("button", { name: "Copied" }).waitFor();
+  await page.getByRole("button", { name: "Write the fix" }).waitFor();
   await shot("08-issue");
   await page.getByRole("button", { name: "Set aside" }).click();
   await page.getByText("You set this issue aside.").waitFor();
   await page.getByRole("button", { name: "Bring back" }).click();
-  await page.getByRole("heading", { name: "Ask first" }).waitFor();
+  await page.getByRole("button", { name: "Write the fix" }).waitFor();
 
   await page.locator("#issue").getByRole("button", { name: "Open project" }).click();
   await page.getByRole("button", { name: "src", exact: true }).click({ timeout: 120_000 });
