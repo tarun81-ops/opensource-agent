@@ -25,13 +25,19 @@ let input = ""; process.stdin.on("data", part => input += part).on("end", () => 
   if (/last check/.test(prompt)) return answer({ ok: true, problems: [], title: "Fix it", text: "Fixes the issue. AI (Claude Code) was used." });
   if (process.argv.includes("--restricted") && process.env.STUCK && !process.argv.includes("--resume") && !JSON.parse(input).hint) return answer({ solved: false, cause: "", summary: "The cause is not clear." });
   if (process.argv.includes("--restricted")) {
-    const { readFileSync, writeFileSync } = require("node:fs");
+    const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
+    const session = process.argv.findIndex(value => value === "--resume" || value === "--session-id");
+    appendFileSync(${JSON.stringify(join(home, "asked"))}, JSON.stringify([...process.argv.slice(session, session + 2), /was stopped while you worked/.test(input)]) + "\\n");
     does(uses("Grep", { pattern: "resolve_color_default" }));
     does({ type: "text", text: "The default is read in one place, so I start there." }, uses("Read", { file_path: process.cwd() + "/src/click/globals.py" }));
     does(uses("Edit", { file_path: process.cwd() + "/src/click/globals.py" }));
     const code = readFileSync("src/click/globals.py", "utf8");
     // The first try breaks the file, to see that the real tests catch it.
     writeFileSync("src/click/globals.py", process.argv.includes("--resume") ? code.replace("def broken(:\\n", "") + "\\nFIXED = True\\n" : code + "def broken(:\\n");
+    if (process.env.SLOW && !process.argv.includes("--resume")) {
+      does({ type: "text", text: "Now I check the callers." });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+    }
     if (process.argv.includes("--resume")) writeFileSync("src/click/exceptions.py", readFileSync("src/click/exceptions.py", "utf8") + "\\nEXTRA = True\\n");
     return answer({ solved: true, cause: "A missing value", summary: "Adds the missing value." });
   }
@@ -87,15 +93,20 @@ export async function github(repo) {
 }
 
 const shots = process.env.SHOTS;
-export const app = await _electron.launch({
-  executablePath: electron,
-  args: [".", `--user-data-dir=${join(home, "data")}`, ...(process.getuid?.() === 0 ? ["--no-sandbox"] : [])],
-  env: { ...process.env, HOME: home, SHELL: "/bin/sh" },
-});
-export const page = await app.firstWindow();
 const problems = [];
-page.on("console", entry => { if (["error", "warning"].includes(entry.type())) problems.push(entry.text()); });
-page.on("pageerror", error => problems.push(error.message));
+export let app, page;
+/** Opens the app. After it was stopped, this opens it again with everything it had saved. */
+export async function openApp() {
+  app = await _electron.launch({
+    executablePath: electron,
+    args: [".", `--user-data-dir=${join(home, "data")}`, ...(process.getuid?.() === 0 ? ["--no-sandbox"] : [])],
+    env: { ...process.env, HOME: home, SHELL: "/bin/sh" },
+  });
+  page = await app.firstWindow();
+  page.on("console", entry => { if (["error", "warning"].includes(entry.type())) problems.push(entry.text()); });
+  page.on("pageerror", error => problems.push(error.message));
+}
+await openApp();
 export const shot = async name => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
 
 export const field = name => page.getByLabel(name, { exact: true }).filter({ visible: true });
