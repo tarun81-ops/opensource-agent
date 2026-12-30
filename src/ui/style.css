@@ -342,3 +342,5 @@ dialog .actions { margin-top: 4px; }
 
 @media (max-width: 1080px) { .hero { grid-template-columns: minmax(0, 1fr) 220px; gap: 24px; } .middle .clock { font-size: 40px; } .top { grid-template-columns: 220px minmax(0, 1fr); gap: 24px; } }
 @media (forced-colors: active) { [role=switch]::before, .steps li::before, .dial { forced-color-adjust: none; } }
+#setups { margin-top: 12px; }
+#setups + p { margin-top: 12px; }

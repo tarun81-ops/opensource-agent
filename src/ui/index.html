@@ -203,6 +203,14 @@
         <li><div class="words"><strong id="theme-label">Colours</strong><span class="quiet">Dark, light, or the same as your computer</span></div>
           <select id="theme" aria-labelledby="theme-label"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Same as the computer</option></select></li>
       </ul>
+      <h2>Storage</h2>
+      <ul class="sheet">
+        <li><div class="words"><strong>Saved setups</strong><span id="setups-total" class="quiet" role="status"></span></div><button id="delete-setups" class="outline" disabled>Delete all</button></li>
+        <li><div class="words"><strong id="limit-label">Limit</strong><span class="quiet">Above it, the setups you have not used for longest are deleted</span></div>
+          <select id="setup-limit" aria-labelledby="limit-label"><option value="5">5 GB</option><option value="10">10 GB</option><option value="20">20 GB</option><option value="50">50 GB</option></select></li>
+      </ul>
+      <ul id="setups" class="sheet" aria-label="Saved setups" hidden></ul>
+      <p class="quiet">A setup is what a project needs to run its tests. Keeping it lets the next fix start sooner. Nothing else in your Docker is touched. On Windows, Docker uses the freed space again but may not give it back to Windows right away.</p>
       <h2>Security</h2>
       <ul class="sheet">
         <li><div class="words"><strong>Password</strong><span class="quiet">Asked for when the app opens and after it locks</span></div><button id="change-password" class="outline">Change</button></li>

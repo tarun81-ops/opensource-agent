@@ -147,10 +147,11 @@ async function work() {
   const log = ({ id, repo, number, title, keep }, { tokens, cost, time }, result) =>
     store.addUsage({ id, kind: keep ? "check" : "fix", repo, number, title, tokens, cost, time, steps, limit, billed: Boolean(through), result });
   const helper = { plan: own("plan"), fix: own("fix"), review: own("review") };
-  const sandbox = new Sandbox(undefined, text => trail?.print(text), text => trail?.step(trail.stage ?? 0, text));
+  const sandbox = new Sandbox(undefined, text => trail?.print(text), text => trail?.step(trail.stage ?? 0, text), store);
   let issue;
   try {
     await sandbox.clean();
+    await sandbox.makeRoom().catch(() => {});
     while ((issue = store.issues.find(item => item.status === "waiting"))) {
       const name = `${issue.repo} #${issue.number}`;
       const { id } = issue;
@@ -179,6 +180,8 @@ async function work() {
     else say(error.message, true);
   }
 }
+
+const shelf = () => new Sandbox(undefined, undefined, undefined, store);
 
 const findIssue = id => {
   const issue = store.issues.find(item => item.id === id);
@@ -381,10 +384,14 @@ const actions = {
   typeInTerminal: (key, text) => terminals.type(key, text),
   resizeTerminal: (key, columns, rows) => terminals.resize(key, columns, rows),
   lock,
-  setSetting(name, value) {
+  async setSetting(name, value) {
     store.set(name, value);
     refresh();
+    // When Docker is not running, the next fix makes the room.
+    if (name === "setupLimit") return (await shelf().makeRoom().catch(() => [])).length;
   },
+  setups: () => shelf().setups(),
+  deleteSetups: () => shelf().deleteSetups(),
   changePassword: (current, next) => account.changePassword(current, next),
   newCode: password => account.newCode(password),
   toolStatus,

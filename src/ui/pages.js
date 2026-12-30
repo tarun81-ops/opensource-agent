@@ -5,6 +5,7 @@ import { clock, keepPlace, liveView, pastView, STAGES, updateLive } from "./live
 import { arrive } from "./motion.js";
 import { drawPulls, drawSend } from "./pulls.js";
 import { drawReview } from "./review.js";
+import { drawStorage, setUpStorage } from "./storage.js";
 import { setTheme, theme } from "./theme.js";
 import { drawUsage } from "./usage.js";
 
@@ -172,6 +173,8 @@ function drawSettings(fresh) {
   drawAi(state.ai, fresh);
   $("lock-after").value = String(state.settings.lockAfter);
   $("lock-sleep").checked = state.settings.lockOnSleep;
+  $("setup-limit").value = String(state.settings.setupLimit);
+  if (fresh) drawStorage();
   if (fresh) attempt(async () => {
     const found = await api.toolStatus();
     const need = (name, what, ok, missing) => row({ title: name, detail: what }, ok ? tag("Ready", "good") : tag(missing, "bad"));
@@ -238,6 +241,7 @@ export function setUpPages(actions) {
     if (!$("issues-add").hidden) $("repo").focus();
   });
   setUpAi();
+  setUpStorage();
   $("pulls-refresh").addEventListener("click", drawPulls);
   $("start").addEventListener("click", () => attempt(() => state.running ? api.pause() : api.start()));
   $("lock-after").addEventListener("change", () => attempt(() => api.setSetting("lockAfter", Number($("lock-after").value))));

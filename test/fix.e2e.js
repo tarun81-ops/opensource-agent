@@ -91,6 +91,12 @@ await check(async () => {
   await shot("23-openrouter");
   await page.getByLabel(/^Claude login/).check();
   await page.getByText("Fixes use your Claude login").waitFor();
+  await page.locator("#setups li", { hasText: "pallets/click" }).waitFor({ timeout: 60_000 });
+  await page.getByText(/GB used in Docker/).waitFor();
+  await page.getByText("Storage", { exact: true }).scrollIntoViewIfNeeded();
+  await shot("23-storage");
+  await page.getByLabel("Limit").selectOption("50");
+  await page.getByText("The limit is 50 GB").waitFor({ timeout: 60_000 });
   await page.getByLabel("Colours").selectOption("light");
   await nav("Home");
   await page.waitForTimeout(900);
