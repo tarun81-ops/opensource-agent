@@ -165,7 +165,6 @@ await check(async () => {
   }
   assert.deepEqual(visited, ["NAV", "HEADER", "side", "bar", "editor", "terminal"]);
 
-  await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForTimeout(400);
   await shot("13-workspace-dark");
   // The computer going to sleep locks the app too.
@@ -175,7 +174,7 @@ await check(async () => {
   await nav("Settings");
   await page.locator("#tools").getByText("Ready").first().waitFor();
   await shot("14-settings-dark");
-  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByLabel("Colours").selectOption("light");
   await shot("15-settings");
   await page.getByLabel("Lock after").selectOption("60");
   await page.getByRole("switch").uncheck();

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { addProject, app, check, claude, home, nav, page, PASSWORD, register, shot, unlock } from "./app-window.js";
+import { addProject, app, check, claude, github, home, nav, page, PASSWORD, register, shot, unlock } from "./app-window.js";
 
 await check(async () => {
   await register();
@@ -49,21 +49,59 @@ await check(async () => {
   assert.equal(await page.locator(".part").count(), 1);
   assert.ok(!existsSync(join(home, "Contributions/pallets/click")), "a fix never touches the person's own folder");
   await page.getByRole("button", { name: "Approve fix" }).click();
-  await page.getByRole("heading", { name: "Pull request text" }).waitFor();
-  await page.emulateMedia({ colorScheme: "dark" });
-  await page.waitForTimeout(300);
-  await shot("20-approved-dark");
-  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByText("You can read and change the text").waitFor();
+
+  const mine = await github("pallets/click");
+  await page.getByRole("button", { name: "Write the pull request" }).click();
+  await page.getByLabel("Title").fill("Keep the default colour");
+  await page.getByLabel("Description").fill("It works now.");
+  await page.getByRole("button", { name: "Open pull request" }).click();
+  await page.getByText("Say in the description that AI was used").waitFor();
+  await page.getByLabel("Description").fill("The default is kept now. AI (Claude Code) was used.");
+  await shot("20-pull-request-text");
+  await page.getByRole("button", { name: "Open pull request" }).click();
+  await page.getByRole("heading", { name: "Waiting for you" }).waitFor({ timeout: 60_000 });
+  await page.getByText("Keep the default colour").waitFor();
+  await page.waitForTimeout(1200);
+  await shot("21-pull-requests");
+  const sent = await app.evaluate(() => globalThis.sent);
+  assert.deepEqual(sent.map(({ pathname }) => pathname), ["/repos/pallets/click/forks", "/repos/pallets/click/pulls"]);
+  assert.match(sent[1].head, /^tester:fix\/issue-\d+-/);
+  const branch = sent[1].head.slice("tester:".length);
+  assert.equal(execFileSync("git", ["log", "-1", "--format=%an <%ae> %s", branch], { cwd: mine, encoding: "utf8" }).trim(), "Test Person <7+tester@users.noreply.github.com> Keep the default colour");
+
+  await nav("Usage");
+  await page.getByText("1 check for new issues").waitFor();
+  await page.waitForTimeout(1200);
+  assert.match(await page.locator("#usage-body").textContent(), /fix1tokens[\d.]+Kat API prices\$0\.\d\d/);
+  await shot("22-usage");
+
+  await nav("Settings");
+  await page.getByLabel(/^OpenRouter key/).check();
+  await page.getByLabel("API key").fill(`sk-or-v1-${"a".repeat(30)}wrong`);
+  await page.getByRole("button", { name: "Choose a model" }).click();
+  await page.getByLabel(/^Model, or words/).fill("open free");
+  await page.locator("#matches button").click();
+  await page.getByRole("button", { name: "Save and use OpenRouter" }).click();
+  await page.getByText("OpenRouter does not accept this key").waitFor();
+  await page.getByLabel("API key").fill(`sk-or-v1-${"a".repeat(30)}good`);
+  await page.getByRole("button", { name: "Save and use OpenRouter" }).click();
+  await page.getByText("The key works. Fixes use Open Model One from now on.").waitFor();
+  assert.ok(!JSON.stringify(await page.evaluate(() => window.contributions.state())).includes("sk-or-"), "the key never comes back to the window");
+  await shot("23-openrouter");
+  await page.getByLabel(/^Claude login/).check();
+  await page.getByText("Fixes use your Claude login").waitFor();
+  await page.getByLabel("Colours").selectOption("light");
+  await nav("Home");
+  await page.waitForTimeout(900);
+  await shot("24-home-light");
+  await nav("Settings");
+  await page.getByLabel("Colours").selectOption("dark");
 
   await openIssue(1);
   await write();
-  await page.getByText("Finish the other fix for this project first").waitFor();
-  await openIssue(0);
-  await page.getByRole("button", { name: "Set aside" }).click();
-  // Quit in the middle of the next one.
-  await openIssue(0);
-  await write();
-  await page.getByText(/Installing what the tests need|Running the tests before/).first().waitFor({ timeout: 120_000 });
+  // A fix that was sent does not hold up the next one. Quit in the middle of it.
+  await page.getByText("Running the project's tests").first().waitFor({ timeout: 120_000 });
 }, async () => {
   await app.evaluate(({ app: running }) => { setTimeout(() => running.quit(), 0); });
   await new Promise(resolve => app.process().once("exit", resolve));

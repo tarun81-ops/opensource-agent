@@ -144,10 +144,8 @@ await check(async () => {
   await page.keyboard.press("Control+Shift+P");
   await shot("35-commands");
   await page.keyboard.press("Escape");
-  await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForTimeout(300);
   await shot("36-dark");
-  await page.emulateMedia({ colorScheme: "light" });
 
   // The arrangement is still there after the app is locked and the page loads again.
   await page.getByRole("button", { name: "Lock", exact: true }).click();

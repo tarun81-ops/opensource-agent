@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,11 +35,55 @@ let input = ""; process.stdin.on("data", part => input += part).on("end", () => 
     return answer({ solved: true, cause: "A missing value", summary: "Adds the missing value." });
   }
   const issues = JSON.parse(input).map((item, index) => ({ id: item.id, ease: 10 - index % 10, ready: true, ai_rule: "none", reason: "A small, clear change." }));
-  console.log(JSON.stringify(${signedIn} ? { is_error: false, structured_output: { issues } } : { is_error: true, result: "Not logged in" }));
+  console.log(JSON.stringify(${signedIn} ? { type: "result", is_error: false, structured_output: { issues }, usage, total_cost_usd: 0.004 } : { is_error: true, result: "Not logged in" }));
 });`);
   chmodSync(join(bin, "claude"), 0o755);
 };
 claude(false);
+
+/** GitHub as the app sees it: a signed-in gh, answers for one person, and folders on this computer in place of its Git server. */
+export async function github(repo) {
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho pretend-token\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const mine = join(home, "hub/tester", `${repo.split("/")[1]}.git`);
+  execFileSync("git", ["clone", "--quiet", "--bare", "--filter=blob:none", `https://github.com/${repo}.git`, mine]);
+  writeFileSync(join(home, ".gitconfig"), `[url "${mine}"]\n\tinsteadOf = https://github.com/tester/${repo.split("/")[1]}.git\n`);
+  await app.evaluate(({ net }, repo) => {
+    const real = net.fetch.bind(net), sent = globalThis.sent = [];
+    const person = { login: "tester", id: 7, name: "Test Person" };
+    const day = days => new Date(Date.now() - days * 86_400_000).toISOString();
+    const pull = (number, title, state, more = {}) => ({
+      number, title, state, isDraft: false, updatedAt: day(2), mergedAt: state === "MERGED" ? day(4) : null, closedAt: null, reviewDecision: null, repository: { nameWithOwner: repo },
+      comments: { nodes: [] }, reviews: { nodes: [] }, commits: { nodes: [{ commit: { committedDate: day(6), statusCheckRollup: { state: "SUCCESS" } } }] }, ...more,
+    });
+    const pulls = [
+      pull(31, "Quote cells that hold tabs", "OPEN", { comments: { nodes: [{ author: { login: "maintainer", __typename: "User" }, authorAssociation: "MEMBER", bodyText: "Could you also add this to the changelog?", createdAt: day(1) }] } }),
+      pull(28, "Fix the default in the help text", "OPEN", { commits: { nodes: [{ commit: { committedDate: day(3), statusCheckRollup: { state: "PENDING" } } }] } }),
+      pull(19, "Correct the install guide", "MERGED"), pull(17, "Show the file name in errors", "MERGED"),
+    ];
+    const models = [["open/model-one", "Open Model One", "0", true], ["paid/model-two", "Paid Model Two", "0.000001", false]].map(([id, name, prompt, is_open_weight]) =>
+      ({ id, name, is_open_weight, context_length: 200_000, supported_parameters: ["tools"], endpoints: ["/api/v1/messages"], pricing: { prompt, completion: prompt } }));
+    net.fetch = async (url, options = {}) => {
+      const { host, pathname } = new URL(url), key = options.headers?.Authorization;
+      const answer = (body, status = 200) => new Response(JSON.stringify(body), { status });
+      if (host === "openrouter.ai") return pathname.endsWith("/key") ? answer({ data: {} }, key.endsWith("good") ? 200 : 401) : answer({ data: models });
+      if (host !== "api.github.com") return real(url, options);
+      if (options.method === "POST" && pathname !== "/graphql") sent.push({ pathname, ...JSON.parse(options.body) });
+      if (pathname === "/user") return answer(person);
+      if (pathname === "/graphql") return answer({ data: { search: { nodes: pulls } } });
+      if (pathname === "/search/issues") return answer({ items: [] });
+      if (pathname.endsWith("/forks")) return answer({ full_name: `tester/${repo.split("/")[1]}` });
+      if (pathname.endsWith("/pulls") && options.method === "POST") {
+        pulls.unshift(pull(42, JSON.parse(options.body).title, "OPEN", { updatedAt: day(0) }));
+        return answer({ number: 42 }, 201);
+      }
+      if (pathname.endsWith("/pulls")) return answer([]);
+      if (pathname.includes("/issues/")) return answer({ state: "open" });
+      return answer({ default_branch: "main", archived: false });
+    };
+  }, repo);
+  return mine;
+}
 
 const shots = process.env.SHOTS;
 export const app = await _electron.launch({
