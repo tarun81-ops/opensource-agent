@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { childEnv, fix, rate } from "../src/main/claude.js";
+import { childEnv, fix, plan, rate } from "../src/main/claude.js";
 
 const issues = [{ id: "a/b#1", title: "t", body: "b".repeat(5000), aiQuotes: [], needsServices: false }];
 const verdict = { id: "a/b#1", ease: 9, ready: true, ai_rule: "none", reason: "small" };
@@ -45,6 +45,18 @@ test("the Solver is confined to the project and keeps one conversation across re
   }
   assert.ok(calls[0].args.includes("--session-id"));
   assert.ok(calls[1].args.includes("--resume"));
+});
+
+test("a hint reaches Claude as the person's own words, apart from the issue text", async () => {
+  const calls = [];
+  const run = async (args, input) => { calls.push({ prompt: args[args.indexOf("--system-prompt") + 1], input: JSON.parse(input) }); return { stdout: JSON.stringify({ structured_output: {} }) }; };
+  const request = { issue: { title: "t", body: "b", hint: "Look at the cache" }, folder: "/copy", session: "s", model: "sonnet", requests: 20 };
+  await fix(request, { run });
+  await plan({ folder: ".", files: {}, hint: "Use tox" }, { run });
+  await fix({ ...request, issue: { title: "t", body: "b" } }, { run });
+  assert.deepEqual(calls.map(({ input }) => input.hint), ["Look at the cache", "Use tox", undefined]);
+  assert.equal(calls[0].input.text, "b");
+  assert.ok(calls.slice(0, 2).every(({ prompt }) => /hint is from the person/.test(prompt)));
 });
 
 test("running out of requests is not the same as being signed out", async () => {

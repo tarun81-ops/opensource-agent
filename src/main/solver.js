@@ -95,10 +95,12 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
     if (before.empty) return stuck("The test command finished without running any test.", { output: `$ ${plan.test}\n${before.output}` });
     if (!before.passed) return stuck("The project's tests already fail before any change, so a fix cannot be proven.", { output: `$ ${plan.test}\n${before.output}` });
   });
+  // The hint comes first, because only the start of a long text is searched.
+  const told = issue.hint ? { ...issue, body: `${issue.hint}\n${issue.body}` } : issue;
   try {
-    const found = (await copies.places(repo, searchWords(issue))).split("\n");
+    const found = (await copies.places(repo, searchWords(told))).split("\n");
     const tracked = await copies.tracked(repo);
-    const part = findPart(tracked, issue, found);
+    const part = findPart(tracked, told, found);
     const never = blocker(tracked, part);
     if (never) return stuck(`This project cannot be tested here, so no fix was written and no tokens were used. ${never}`);
     const name = planName(repo, part);
@@ -115,7 +117,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
       const tries = [];
       for (let attempt = 0; attempt <= PLAN_RETRIES; attempt++) {
         log(attempt ? `Correcting how the project is installed and tested, try ${attempt} of ${PLAN_RETRIES}` : "Finding out how the project is tested", 0);
-        const answer = await claude.plan({ folder: part || ".", files: setup, tries: [...tries] });
+        const answer = await claude.plan({ folder: part || ".", files: setup, hint: issue.hint, tries: [...tries] });
         if (!answer.possible) return cannot(stuck(`The project's tests cannot run here. ${answer.reason ?? ""}`.trim(), failed ? { output: failed.fix.output } : {}));
         plan = inPart(part, answer);
         if (!canRun(plan)) failed = stuck("This kind of project cannot be tested here yet.", { output: `${[plan.image, ...(plan.services ?? []).map(item => item.image)].join(", ")} is not something the app may run.` });

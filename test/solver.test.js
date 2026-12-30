@@ -12,7 +12,7 @@ const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "u
 const issue = { id: "a/b#7", repo: "a/b", number: 7, title: "add() subtracts", body: "`add` in `calc.py` returns the wrong sum", ease: 9, guide: null };
 const plan = { possible: true, image: "python:3.13-slim", install: "true", test: "python -m unittest" };
 
-function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra } = {}) {
+function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: true, problems: [], title: "Fix add", text: "Text" }], extra, hint } = {}) {
   const root = mkdtempSync(join(tmpdir(), "solver-"));
   const source = join(root, "source");
   mkdirSync(source);
@@ -36,7 +36,7 @@ function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: 
     review: async request => { calls.push(["review", request]); return reviews.shift(); },
   };
   const plans = {};
-  return { root, copies, calls, plans, run: () => solve({ issue, copies, sandbox, claude, plans, log: () => {} }),
+  return { root, copies, calls, plans, run: () => solve({ issue: { ...issue, hint }, copies, sandbox, claude, plans, log: () => {} }),
     again: (fix, keep) => recheck({ issue: { ...issue, fix, keep }, copies, sandbox, claude, plans, log: () => {} }) };
 }
 const repair = folder => writeFileSync(join(folder, "calc.py"), "def add(a, b):\n    return a + b\n");
@@ -72,6 +72,15 @@ test("failing tests go back to the Solver twice, then it stops", async () => {
   assert.match(attempts[1].problems, /FAILED test_add/);
   assert.equal(attempts[1].session, attempts[0].session);
   assert.ok(!names(calls).includes("review"));
+});
+
+test("a hint is used to find the code and the way to test it", async () => {
+  const { run, calls } = setup({ onSolve: repair, hint: "The sign in `calc.py` is wrong", extra: source => writeFileSync(join(source, "notes.txt"), "see calc.py\n") });
+  await run();
+  const [, planned] = calls.find(([name]) => name === "plan"), [, asked] = calls.find(([name]) => name === "fix");
+  assert.equal(planned.hint, "The sign in `calc.py` is wrong");
+  assert.match(asked.places, /notes\.txt/);
+  assert.equal(asked.issue.hint, planned.hint);
 });
 
 test("problems from the final check go back to the Solver", async () => {
