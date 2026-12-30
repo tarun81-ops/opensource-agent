@@ -1,4 +1,6 @@
+import { Dial } from "./dial.js";
 import { icon, make } from "./dom.js";
+import { enter } from "./motion.js";
 
 export const STAGES = ["Get ready", "Write the fix", "Run the tests", "Final check"];
 const KINDS = { step: ["dot", ""], note: ["note", "Claude:"], read: ["file", "Read"], search: ["search", "Searched for"], edit: ["edit", "Changed"] };
@@ -12,9 +14,9 @@ export function clock(time) {
 
 const filesOf = (entries, kind) => new Set(entries.filter(entry => entry.kind === kind).map(entry => entry.text));
 
-const line = ({ at, kind, text }) => {
+const line = ({ at, stage, kind, text }) => {
   const [image, verb] = KINDS[kind];
-  return make("li", { className: kind }, icon(image), make("p", {}, verb && make("span", { className: "quiet" }, `${verb} `), ["read", "search", "edit"].includes(kind) ? make("code", {}, text) : text),
+  return make("li", { className: `${kind} s${stage ?? 0}` }, icon(image), make("p", {}, verb && make("span", { className: "quiet" }, `${verb} `), ["read", "search", "edit"].includes(kind) ? make("code", {}, text) : text),
     make("time", { className: "quiet" }, clock(at)));
 };
 
@@ -34,15 +36,17 @@ class Live {
     this.id = id;
     this.count = 0;
     this.time = make("strong", { className: "clock" });
+    this.stage = make("span", { className: "quiet" });
+    this.dial = new Dial(this.time, this.stage);
     this.now = make("p", { className: "now", attributes: { role: "status" } });
     this.sign = make("p", { className: "sign quiet" });
-    this.stages = make("ol", { className: "steps", attributes: { "aria-label": "Stages" } }, ...STAGES.map(name => make("li", {}, make("span", {}, name), make("small", {}))));
+    this.stages = make("ol", { className: "steps", attributes: { "aria-label": "Stages" } }, ...STAGES.map((name, index) => make("li", { className: `s${index}` }, make("span", {}, name), make("small", {}))));
     this.feed = make("ol", { className: "feed", tabIndex: 0, attributes: { "aria-label": "What has happened" } });
     this.values = make("dl", { className: "numbers" });
     this.output = make("pre", { tabIndex: 0, attributes: { "aria-label": "Test output" } });
     this.screen = make("section", { className: "output" }, make("h2", {}, "Output"), this.output);
     this.element = make("div", { className: "live" },
-      make("div", { className: "sheet pad top" }, make("div", { className: "headline" }, this.now, this.time), this.sign, this.stages),
+      make("div", { className: "top" }, this.dial.element, make("div", { className: "telling" }, this.now, this.sign, this.stages)),
       make("div", { className: "columns" }, make("section", {}, make("h2", {}, "Activity"), this.feed), make("aside", {}, make("h2", {}, "So far"), this.values)),
       this.screen);
     this.timer = setInterval(() => this.tick(), 1000);
@@ -52,6 +56,8 @@ class Live {
     if (!this.element.isConnected) return;
     const time = this.base + performance.now() - this.received;
     this.time.textContent = clock(time);
+    this.stage.textContent = STAGES[this.live.stage] ?? "";
+    this.dial.set({ stage: this.live.stage, seconds: time / 1000 });
     const quiet = this.live.quiet + performance.now() - this.received, since = time - (this.step?.at ?? 0);
     this.sign.textContent = [this.live.doing, `${clock(since)} on this step`, quiet > 10_000 && `nothing new for ${clock(quiet)}, still running`].filter(Boolean).join(", ");
     this.live.stages.forEach((stage, index) => {
@@ -65,12 +71,16 @@ class Live {
     const last = live.entries.findLast(entry => entry.kind === "step");
     this.step = last;
     if (last && this.now.textContent !== last.text) this.now.textContent = last.text;
-    [...this.stages.children].forEach((item, index) => { item.className = index < live.stage ? "done" : index === live.stage ? "now" : ""; });
+    [...this.stages.children].forEach((item, index) => { item.className = `s${index} ${index < live.stage ? "done" : index === live.stage ? "now" : ""}`; });
+    if (this.last !== live.stage && this.element.isConnected) this.dial.wave();
+    this.last = live.stage;
     const key = entry => entry && `${entry.at} ${entry.kind} ${entry.text}`;
     const known = live.entries.findIndex(entry => key(entry) === this.latest);
     const follow = !feed.isConnected || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
     if (known < 0) feed.replaceChildren();
-    feed.append(...live.entries.slice(known + 1).map(line));
+    const fresh = live.entries.slice(known + 1).map(line);
+    feed.append(...fresh);
+    if (known >= 0) enter(fresh);
     this.latest = key(live.entries.at(-1));
     if (follow) feed.scrollTop = feed.scrollHeight;
     this.values.replaceChildren(...numbers(live));

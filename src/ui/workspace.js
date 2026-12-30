@@ -7,12 +7,12 @@ import { $, api, attempt, make, tell } from "./dom.js";
 import { newEntry, setUpExplorer, showExplorer } from "./explorer.js";
 import { showSidePanel } from "./layout.js";
 import { pick } from "./picker.js";
+import { isDark, onTheme } from "./theme.js";
 
 const NOTHING = { all: [], changed: [], added: [], empty: [] };
 let project = null, file = null, repos = [], listing = { ...NOTHING };
 const files = new Map(), screens = new Map();
 
-const dark = matchMedia("(prefers-color-scheme: dark)");
 const colour = name => {
   const canvas = make("canvas", { width: 1, height: 1 }).getContext("2d");
   canvas.fillStyle = getComputedStyle($(name)).backgroundColor;
@@ -20,16 +20,16 @@ const colour = name => {
   return `#${[...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).map(part => part.toString(16).padStart(2, "0")).join("")}`;
 };
 const mono = getComputedStyle(document.documentElement).getPropertyValue("--mono");
-const terminalTheme = () => dark.matches
-  ? { background: colour("terminal"), foreground: "#e8edea", cursor: "#e8edea", selectionBackground: "#ffffff33" }
-  : { background: colour("terminal"), foreground: "#17201b", cursor: "#17201b", selectionBackground: "#00000022", yellow: "#7a4a00", brightYellow: "#7a4a00", white: "#56625b", brightWhite: "#17201b", green: "#1d5c45", brightGreen: "#1d5c45" };
+const terminalTheme = () => isDark()
+  ? { background: colour("terminal"), foreground: "#f6f4f2", cursor: "#f6f4f2", selectionBackground: "#ffffff33" }
+  : { background: colour("terminal"), foreground: "#1a1917", cursor: "#1a1917", selectionBackground: "#00000022", yellow: "#875000", brightYellow: "#875000", white: "#625f58", brightWhite: "#1a1917", green: "#0b6b46", brightGreen: "#0b6b46" };
 
 function applyTheme() {
   const page = colour("probe");
   monaco.editor.defineTheme("app", {
-    base: dark.matches ? "vs-dark" : "vs", inherit: true, rules: [],
+    base: isDark() ? "vs-dark" : "vs", inherit: true, rules: [],
     colors: {
-      "diffEditor.insertedLineBackground": dark.matches ? "#1d342880" : "#e4f3ea", "diffEditor.removedLineBackground": dark.matches ? "#40211d80" : "#fbe9e6",
+      "diffEditor.insertedLineBackground": isDark() ? "#17382a99" : "#dff3e6", "diffEditor.removedLineBackground": isDark() ? "#43201d99" : "#fbe5e1",
       "diffEditor.insertedTextBackground": "#00000000", "diffEditor.removedTextBackground": "#00000000",
       "editor.background": page, "editorGutter.background": page, "editor.lineHighlightBorder": "#00000000" },
   });
@@ -44,7 +44,7 @@ const look = {
 };
 document.body.append(make("div", { id: "probe", hidden: true, style: "background: var(--sheet)" }));
 applyTheme();
-dark.addEventListener("change", applyTheme);
+onTheme(applyTheme);
 const editor = monaco.editor.create($("code-view"), { ...look, ariaLabel: "Code editor" });
 const diff = monaco.editor.createDiffEditor($("diff"), { ...look, renderSideBySide: false, renderOverviewRuler: false, hideUnchangedRegions: { enabled: true } });
 

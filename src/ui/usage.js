@@ -1,7 +1,8 @@
+import { arrive, countUp } from "./motion.js";
 import { $, api, attempt, button, make, redraw, row, sheet } from "./dom.js";
 
 const number = new Intl.NumberFormat("en"), short = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-export const money = value => value && value < .01 ? "under $0.01" : `$${value.toFixed(2)}`;
+const money = value => `$${value.toFixed(value && value < .01 ? 3 : 2)}`;
 let all = false, asked = 0;
 
 export const stats = (...values) => make("dl", { className: "stats" }, ...values.map(([value, name, count]) =>
@@ -38,6 +39,9 @@ export function drawUsage() {
   const turn = ++asked;
   attempt(async () => {
     const found = await api.usage(all);
-    if (turn === asked) show(found);
+    if (turn !== asked) return;
+    show(found);
+    arrive($("usage-body"));
+    countUp($("usage-body").querySelectorAll("[data-count]"));
   });
 }

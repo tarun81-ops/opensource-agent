@@ -1,6 +1,8 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./style.css";
+import { isDark, setTheme, theme } from "./theme.js";
+import { Dial } from "./dial.js";
 import { $, api, attempt } from "./dom.js";
 import { closeGate, openGate } from "./gate.js";
 import { moveSide, movePanel, resetLayout, toggleFocus, togglePanel, toggleSide } from "./layout.js";
@@ -33,6 +35,10 @@ async function openInWorkspace(repo) {
   await openProject(repo);
 }
 
+const gateDial = new Dial();
+$("gate-dial").append(gateDial.element);
+gateDial.set({ done: true });
+setTimeout(() => gateDial.wave(), 500);
 setUpPages({ openProject: openInWorkspace });
 new MutationObserver(() => { if (!$("workspace").hidden) enterWorkspace(); }).observe($("workspace"), { attributeFilter: ["hidden"] });
 $("lock").addEventListener("click", () => attempt(lock));
@@ -53,6 +59,7 @@ function commands() {
     { text: "Focus mode on or off", run: there(toggleFocus) },
     { text: "Reset layout", run: there(resetLayout) },
     ...[["Home"], ["Issues"], ["Workspace"], ["Pull requests", "pulls"], ["Usage"], ["Settings"]].map(([name, id = name.toLowerCase()]) => ({ text: `Go to ${name}`, run: () => go(id) })),
+    { text: `Use the ${isDark() ? "light" : "dark"} look`, run: () => { setTheme(isDark() ? "light" : "dark"); $("theme").value = theme; } },
     ...state.repos.map(({ name }) => ({ text: `Open ${name}`, note: "project", run: () => openInWorkspace(name) })),
     state.running ? { text: "Pause", run: () => attempt(() => api.pause()) } : { text: "Check for new issues", run: () => attempt(() => api.start()) },
     { text: "Lock the app", note: "Ctrl+L", run: () => attempt(lock) },

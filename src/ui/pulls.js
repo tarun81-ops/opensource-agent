@@ -1,4 +1,5 @@
 import { $, api, attempt, button, make, onSubmit, redraw, row, sheet, tag } from "./dom.js";
+import { arrive, countUp } from "./motion.js";
 import { stats } from "./usage.js";
 
 const SHOWN = 10;
@@ -64,7 +65,11 @@ export async function drawPulls() {
   await attempt(async () => { found = await api.pulls(); });
   busy = $("pulls-refresh").disabled = false;
   if (found === undefined) $("pulls-lead").textContent = "GitHub did not answer. Press Refresh to try again.";
-  else show();
+  else {
+    show();
+    arrive($("pulls-body"));
+    countUp($("pulls-body").querySelectorAll("[data-count]"));
+  }
 }
 
 /** Drawn once for each fix, because drawing it again would lose what is being typed. */

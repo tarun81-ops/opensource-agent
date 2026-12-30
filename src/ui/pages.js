@@ -1,8 +1,11 @@
 import { drawAi, setUpAi } from "./ai.js";
 import { $, api, attempt, button, copy, make, onSubmit, redraw, row, sheet, tag, tell } from "./dom.js";
-import { keepPlace, liveView, pastView, STAGES, updateLive } from "./live.js";
+import { Dial } from "./dial.js";
+import { clock, keepPlace, liveView, pastView, STAGES, updateLive } from "./live.js";
+import { arrive } from "./motion.js";
 import { drawPulls, drawSend } from "./pulls.js";
 import { drawReview } from "./review.js";
+import { setTheme, theme } from "./theme.js";
 import { drawUsage } from "./usage.js";
 
 const ASK = "Hi, I would like to work on this issue. I plan to use an AI tool (Claude Code) to help write the change, and I will review and test it myself. Is it OK if I take it?";
@@ -45,8 +48,16 @@ export function go(next, id = issueId) {
   }
   $("app").classList.toggle("narrow", page === "workspace");
   $("app").querySelector("main").scrollTop = 0;
+  moveMark();
   drawPage(true);
+  arrive($(page));
   $(page).querySelector("h1")?.focus();
+}
+function moveMark() {
+  const item = document.querySelector("nav [aria-current]");
+  if (!item) return;
+  $("mark").style.translate = `0 ${item.offsetTop}px`;
+  $("mark").style.height = `${item.offsetHeight}px`;
 }
 const openIssue = issue => go(issue.status === "fixed" ? "review" : "issue", issue.id);
 
@@ -67,10 +78,23 @@ function addForm(id) {
   return form;
 }
 
-function progress({ stage, entries }) {
-  const text = entries.findLast(entry => entry.kind === "step")?.text ?? "Starting";
-  return make("div", { className: "progress" }, make("p", { className: "quiet" }, text), make("ol", { className: "steps", attributes: { "aria-label": "Stages" } }, ...STAGES.map((name, index) =>
-    make("li", { className: index < stage ? "done" : index === stage ? "now" : "" }, name))));
+const homeMiddle = { value: make("strong", { className: "clock" }), name: make("span", { className: "quiet" }) };
+let homeDial, received = 0;
+
+/** The dial on the Home page: what is ready when nothing runs, and the clock of a fix while one is written. */
+function turnDial() {
+  if (!homeDial || page !== "home" || $("app").hidden) return;
+  const { live, running, issues } = state;
+  if (live && live.time !== undefined) {
+    const time = live.time + performance.now() - received;
+    homeMiddle.value.textContent = clock(time);
+    homeMiddle.name.textContent = STAGES[live.stage] ?? "Starting";
+    return homeDial.set({ stage: live.stage, seconds: time / 1000 });
+  }
+  const ready = issues.filter(issue => issue.status === "queued").length;
+  homeMiddle.value.textContent = String(ready);
+  homeMiddle.name.textContent = running ? "Checking issues" : "ready to fix";
+  homeDial.set({ busy: running });
 }
 
 function drawHome() {
@@ -78,12 +102,13 @@ function drawHome() {
   const review = of("fixed").filter(issue => !issue.fix.approved), stuck = of("stuck"), kept = of("fixed").filter(issue => issue.fix.approved && !issue.fix.pull);
   const needs = review.length + stuck.length, empty = !state.repos.length;
   const working = [...of("solving"), ...of("waiting")], next = of("queued").slice(0, 3);
-  $("home-title").textContent = empty ? "Add your first project" : needs ? count(needs, "thing needs you", "things need you") : "Nothing needs you right now";
+  $("home-title").textContent = empty ? "Add your first project" : needs ? count(needs, "thing needs you", "things need you") : working.length ? "Writing a fix" : "Nothing needs you right now";
   $("home-lead").textContent = empty ? "The app reads its open issues and finds the ones you can fix."
-    : working.length ? "A fix is being written." : next.length ? "Choose an issue below to start on it." : "Check for new issues to find something to fix.";
+    : working.length ? `${state.live?.entries.findLast(entry => entry.kind === "step")?.text ?? "A fix is being written"}.` : next.length ? "Choose an issue below to start on it." : "Check for new issues to find something to fix.";
   $("home-add").hidden = !empty;
   $("start").hidden = empty;
   $("start").textContent = state.running ? "Pause" : "Check for new issues";
+  turnDial();
   const part = (title, rows) => rows.length ? [title && make("h2", {}, title), sheet(...rows)] : [];
   redraw($("home-lists"),
     ...part("", [
@@ -91,7 +116,7 @@ function drawHome() {
       ...stuck.map(issue => row({ title: issue.title, detail: `${place(issue)}. No fix this time.`, key: issue.id }, button("See why", () => openIssue(issue)))),
     ]),
     ...part("Working now", working.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id },
-      button(state.live?.id === issue.id ? "Watch" : "Open", () => openIssue(issue)), state.live?.id === issue.id ? progress(state.live) : null))),
+      button(state.live?.id === issue.id ? "Watch" : "Open", () => openIssue(issue), state.live?.id === issue.id ? "primary" : "outline")))),
     ...part("Approved", kept.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, button("Open pull request", () => go("send", issue.id))))),
     ...part("Easiest next", next.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, label(issue), button("Open", () => openIssue(issue))))));
 }
@@ -182,6 +207,7 @@ function drawPage(fresh = false) {
 
 export function draw(next) {
   state = next;
+  received = performance.now();
   tell(state.message, state.failed);
   drawPage();
 }
@@ -190,6 +216,7 @@ export function draw(next) {
 export function drawLive(live) {
   const before = state.live;
   state.live = live;
+  received = performance.now();
   updateLive(live);
   if (page === "home" && before?.entries.length !== live.entries.length) drawHome();
 }
@@ -197,6 +224,12 @@ export function drawLive(live) {
 export function setUpPages(actions) {
   openProject = actions.openProject;
   for (const item of document.querySelectorAll("nav [data-page]")) item.addEventListener("click", () => go(item.dataset.page));
+  homeDial = new Dial(homeMiddle.value, homeMiddle.name);
+  $("home-dial").append(homeDial.element);
+  setInterval(turnDial, 500);
+  addEventListener("resize", moveMark);
+  $("theme").value = theme;
+  $("theme").addEventListener("change", () => setTheme($("theme").value));
   $("home-add").append(addForm("first-repo"));
   $("issues-add").append(addForm("repo"));
   $("show-add").addEventListener("click", () => {

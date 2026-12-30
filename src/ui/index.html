@@ -9,7 +9,7 @@
 <body>
 <svg hidden>
   <defs fill="none">
-    <symbol id="i-logo" viewBox="3 3 18 18"><path d="M16.7 7.3a6.7 6.7 0 1 0 0 9.4" stroke-width="2.8"/><circle cx="17.2" cy="12" r="1.9" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-logo" viewBox="3 3 18 18"><path d="M16.7 7.3a6.7 6.7 0 1 0 0 9.4" stroke-width="2.8"/><circle cx="17.2" cy="12" r="1.9" class="spark"/></symbol>
     <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 5h14v10H10l-5 4z"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M5 19l1-4L16 5l3 3L9 18z"/></symbol>
@@ -33,13 +33,7 @@
 </svg>
 
 <div id="gate" hidden>
-  <div class="art" aria-hidden="true">
-    <svg viewBox="0 0 400 640" preserveAspectRatio="xMidYMid slice">
-      <path class="trunk" d="M120 -400V1040"/><path class="branch" d="M120 470C120 400 270 420 270 340V290C270 210 120 230 120 150"/>
-      <g class="trunk"><circle cx="120" cy="560" r="12"/><circle cx="120" cy="470" r="12"/><circle cx="120" cy="60" r="12"/></g>
-      <g class="branch"><circle class="full" cx="120" cy="150" r="15"/><circle cx="270" cy="340" r="12"/><circle cx="270" cy="285" r="12"/></g>
-    </svg>
-  </div>
+  <div class="art" aria-hidden="true" id="gate-dial"></div>
   <main>
     <p class="brand"><svg><use href="#i-logo"/></svg>Contributions</p>
     <form id="register" hidden>
@@ -89,6 +83,7 @@
 <div id="app" hidden>
   <nav aria-label="Main">
     <p class="brand"><svg aria-hidden="true"><use href="#i-logo"/></svg><span>Contributions</span></p>
+    <i id="mark"></i>
     <button data-page="home" title="Home"><svg aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
     <button data-page="issues" title="Issues"><svg aria-hidden="true"><use href="#i-issues"/></svg><span>Issues</span></button>
     <button data-page="workspace" title="Workspace"><svg aria-hidden="true"><use href="#i-workspace"/></svg><span>Workspace</span></button>
@@ -101,8 +96,15 @@
 
   <main>
     <section id="home" class="page">
-      <header><div><h1 id="home-title" tabindex="-1"></h1><p id="home-lead" class="lead"></p></div><button id="start" class="outline"></button></header>
-      <div id="home-add"></div>
+      <div class="hero">
+        <div class="telling">
+          <h1 id="home-title" tabindex="-1"></h1>
+          <p id="home-lead" class="lead"></p>
+          <div id="home-add"></div>
+          <button id="start" class="primary"></button>
+        </div>
+        <div id="home-dial"></div>
+      </div>
       <div id="home-lists"></div>
     </section>
 
@@ -196,6 +198,11 @@
           <div class="actions"><button type="submit" class="primary">Save and use OpenRouter</button><button type="button" id="get-key" class="outline">Get a key</button><button type="button" id="forget-key" class="plain" hidden>Remove key</button></div>
         </form>
       </div>
+      <h2>Look</h2>
+      <ul class="sheet">
+        <li><div class="words"><strong id="theme-label">Colours</strong><span class="quiet">Dark, light, or the same as your computer</span></div>
+          <select id="theme" aria-labelledby="theme-label"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Same as the computer</option></select></li>
+      </ul>
       <h2>Security</h2>
       <ul class="sheet">
         <li><div class="words"><strong>Password</strong><span class="quiet">Asked for when the app opens and after it locks</span></div><button id="change-password" class="outline">Change</button></li>
