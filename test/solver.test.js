@@ -36,7 +36,8 @@ function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: 
     review: async request => { calls.push(["review", request]); return reviews.shift(); },
   };
   const plans = {};
-  return { root, copies, calls, plans, run: () => solve({ issue: { ...issue, hint, ease }, copies, sandbox, claude, plans, log: () => {} }),
+  let progress;
+  return { root, copies, calls, plans, run: () => solve({ issue: { ...issue, hint, ease, progress }, copies, sandbox, claude, plans, log: () => {}, remember: now => { progress = JSON.parse(JSON.stringify(now)); } }),
     again: (fix, keep) => recheck({ issue: { ...issue, fix, keep }, copies, sandbox, claude, plans, log: () => {} }) };
 }
 const repair = folder => writeFileSync(join(folder, "calc.py"), "def add(a, b):\n    return a + b\n");
@@ -82,6 +83,67 @@ test("only a hard issue starts with the whole project", async () => {
     assert.deepEqual(request.known, known);
     assert.equal(Boolean(request.thorough), ease === 2);
   }
+});
+
+const cut = () => { throw Object.assign(new Error("switched off"), { stop: true }); };
+
+test("a fix that was cut off goes on in the same conversation, with the edits so far", async () => {
+  const seen = [];
+  const { run, calls } = setup({ tests: [true, true], onSolve: (folder, time) => {
+    if (time === 1) { repair(folder); cut(); }
+    seen.push(readFileSync(join(folder, "calc.py"), "utf8"));
+  } });
+  await assert.rejects(run(), /switched off/);
+  const { status, fix } = await run();
+  assert.equal(status, "fixed");
+  assert.match(seen[0], /a \+ b/);
+  assert.deepEqual(fix.files, ["calc.py"]);
+  const [first, second] = calls.filter(([name]) => name === "fix").map(([, request]) => request);
+  assert.equal(second.session, first.session);
+  assert.equal(second.continued, true);
+  assert.equal(names(calls).filter(name => name === "plan").length, 1);
+});
+
+test("a fix that was already written when it was cut off is tested without asking Claude again", async () => {
+  let off = true;
+  const { run, calls } = setup({ onSolve: repair, tests: [true, true], onTest: source => { if (off && readFileSync(join(source, "calc.py"), "utf8").includes("+")) { off = false; cut(); } } });
+  await assert.rejects(run(), /switched off/);
+  assert.equal((await run()).status, "fixed");
+  assert.equal(names(calls).filter(name => name === "fix").length, 1);
+});
+
+test("a cut-off fix starts again when its conversation is gone, or when the copy was used for something else", async () => {
+  const gone = setup({ tests: [true, true], onSolve: (folder, time) => {
+    writeFileSync(join(folder, `try${time}.txt`), "x");
+    if (time === 1) cut();
+    if (time === 2) throw Object.assign(new Error("gone"), { lost: true });
+    repair(folder);
+  } });
+  await assert.rejects(gone.run(), /switched off/);
+  const { status, fix } = await gone.run();
+  assert.equal(status, "fixed");
+  assert.deepEqual(fix.files, ["calc.py", "try3.txt"]);
+  const asked = gone.calls.filter(([name]) => name === "fix").map(([, request]) => request);
+  assert.notEqual(asked[2].session, asked[0].session);
+  assert.ok(!asked[2].continued);
+
+  const used = setup({ tests: [true, true, true], onSolve: (folder, time) => { repair(folder); if (time === 1) cut(); } });
+  await assert.rejects(used.run(), /switched off/);
+  await used.copies.start("a/b", "fix/issue-8");
+  assert.equal((await used.run()).status, "fixed");
+  assert.ok(!used.calls.filter(([name]) => name === "fix")[1][1].continued);
+});
+
+test("what a power cut leaves behind does not stop the next fix", async () => {
+  const { run, copies } = setup({ onSolve: repair, tests: [true, true, true, true] });
+  await run();
+  const folder = copies.folder("a/b");
+  writeFileSync(join(folder, ".git/index.lock"), "");
+  mkdirSync(join(copies.root, "export-aB12cd"));
+  await copies.tidy();
+  assert.ok(!existsSync(join(folder, ".git/index.lock")));
+  assert.deepEqual(readdirSync(copies.root), ["a"]);
+  assert.ok(existsSync(join(folder, "calc.py")));
 });
 
 test("a hint is used to find the code and the way to test it", async () => {

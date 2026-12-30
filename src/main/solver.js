@@ -77,13 +77,17 @@ const unproven = (tracked, files, part) => {
 
 const branchOf = issue => `fix/issue-${issue.number}`;
 
-/** One agent understands and fixes the issue. It ends as fixed, or as stuck with the reason. */
-export async function solve({ issue, copies, sandbox, claude, plans, log, print, signal, room = ROOM }) {
+/**
+ * One agent understands and fixes the issue. It ends as fixed, or as stuck with the reason.
+ * remember gets how far it is. Given back as issue.progress, the work goes on from there.
+ */
+export async function solve({ issue, copies, sandbox, claude, plans, log, print, signal, room = ROOM, remember = () => {} }) {
   const { repo } = issue;
   const image = `contributions-${randomUUID()}`;
   const stuck = (problem, extra = {}) => ({ status: "stuck", fix: { problem, ...extra } });
-  log("Getting a fresh copy", 0);
-  const folder = await copies.start(repo, branchOf(issue), signal, print);
+  const left = issue.progress && await copies.unfinished(repo, branchOf(issue), issue.progress.base) ? issue.progress : undefined;
+  log(left ? "Continuing the fix where it stopped" : "Getting a fresh copy", 0);
+  const folder = left ? copies.folder(repo) : await copies.start(repo, branchOf(issue), signal, print);
   const inCopy = use => withExport(copies, repo, use);
   const version = await copies.head(repo);
   const baseline = async (plan, name) => {
@@ -141,22 +145,49 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
     return { plan };
   };
   try {
-    const found = (await copies.places(repo, searchWords(told))).split("\n");
     const tracked = await copies.tracked(repo);
-    let part = findPart(tracked, told, found);
-    let { plan, ...failed } = await settle(tracked, part);
+    const start = left ? [] : (await copies.places(repo, searchWords(told))).split("\n");
+    let part = left?.part ?? findPart(tracked, told, start);
+    let { plan, ...failed } = await settle(tracked, part, Boolean(left));
     if (!plan) return failed;
 
     const { model, requests, thorough } = effort(issue);
-    const session = randomUUID();
-    const places = shorten(found.slice(0, 40).map(line => line.slice(0, 200)).join("\n"));
     const guide = issue.guide ? (await copies.read(repo, issue.guide).catch(() => ({ text: "" }))).text.slice(0, 6000) : "";
-    if (thorough) log("Going through the whole project first, because this issue is hard", 1);
-    const known = thorough ? await study(copies, repo, part, room) : undefined;
-    let problems = "", reason = "";
-    for (let attempt = 0; attempt <= RETRIES; attempt++) {
-      log(attempt ? `Correcting the fix, try ${attempt} of ${RETRIES}` : "Reading the code and writing a fix", 1);
-      const answer = await claude.fix({ issue, folder, session, model, requests, places, guide, tests: plan.test, problems, thorough, known });
+    let at = left ?? { base: version, part, session: randomUUID(), attempt: 0, problems: "" };
+    const note = changes => remember(at = { ...at, ...changes });
+    const ask = more => claude.fix({ issue, folder, session: at.session, model, requests, guide, tests: plan.test, problems: at.problems, thorough, ...more });
+    const begin = async places => {
+      if (thorough) log("Going through the whole project first, because this issue is hard", 1);
+      const known = thorough ? await study(copies, repo, part, room) : undefined;
+      if (!thorough) log("Reading the code and writing a fix", 1);
+      return ask({ places: shorten(places.slice(0, 40).map(line => line.slice(0, 200)).join("\n")), known });
+    };
+    const goOn = async () => {
+      log("Claude continues the fix where it stopped", 1);
+      try {
+        return await ask({ continued: true });
+      } catch (error) {
+        if (!error.lost) throw error;
+        await copies.goTo(repo, branchOf(issue), at.base);
+        note({ session: randomUUID(), attempt: 0, problems: "" });
+        return begin((await copies.places(repo, searchWords(told))).split("\n"));
+      }
+    };
+    let continued = Boolean(left), reason = "";
+    for (; at.attempt <= RETRIES; note({ attempt: at.attempt + 1, written: undefined })) {
+      let answer = at.written;
+      if (!answer) {
+        note({});
+        if (continued) answer = await goOn();
+        else if (!at.attempt) answer = await begin(start);
+        else {
+          log(`Correcting the fix, try ${at.attempt} of ${RETRIES}`, 1);
+          answer = await ask();
+        }
+        const { solved, cause, summary } = answer;
+        if (solved) note({ written: { solved, cause, summary } });
+      }
+      continued = false;
       const change = await copies.change(repo);
       if (!answer.solved) return stuck(`Claude could not solve it. ${answer.summary}`, { cause: answer.cause });
 
@@ -171,6 +202,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
         if (!next) return stuck(`Claude wrote a fix in ${right}, but it is not proven. ${problem.fix.problem}`, { cause: answer.cause, output: problem.fix.output });
         part = right;
         plan = next;
+        note({ part });
       }
       if (!found.length) {
         log("Running the project's tests", 2);
@@ -190,7 +222,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
         found = review.problems.length ? review.problems : ["The final check was not satisfied."];
         reason = found.join(" ");
       }
-      problems = found.join("\n");
+      at = { ...at, problems: found.join("\n") };
     }
     return stuck(`It stopped after ${RETRIES} corrections. ${reason}`);
   } catch (error) {

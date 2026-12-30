@@ -57,6 +57,18 @@ test("a hard fix is told to know the whole project first, also when it is correc
   assert.ok(calls.every(({ prompt, options }) => /know the whole project/.test(prompt) && !/only the parts that matter/.test(prompt) && options.minutes > 40));
 });
 
+test("a fix that was cut off continues its conversation, and a missing one is told apart", async () => {
+  const calls = [];
+  const run = async (args, input) => { calls.push({ args, input }); return { stdout: JSON.stringify({ structured_output: {} }) }; };
+  const request = { issue: { title: "t", body: "b" }, folder: "/copy", session: "s", model: "sonnet", requests: 20, continued: true };
+  await fix({ ...request, problems: "" }, { run });
+  await fix({ ...request, problems: "FAILED" }, { run });
+  assert.ok(calls.every(({ args, input }) => args.includes("--resume") && /was stopped while you worked/.test(input)));
+  assert.match(calls[1].input, /FAILED/);
+  const missing = async () => ({ stdout: JSON.stringify({ type: "result", is_error: true, errors: ["No conversation found with session ID: s"] }) });
+  await assert.rejects(fix(request, { run: missing }), error => error.lost && !error.stop);
+});
+
 test("a hint reaches Claude as the person's own words, apart from the issue text", async () => {
   const calls = [];
   const run = async (args, input) => { calls.push({ prompt: args[args.indexOf("--system-prompt") + 1], input: JSON.parse(input) }); return { stdout: JSON.stringify({ structured_output: {} }) }; };

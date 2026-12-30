@@ -100,6 +100,7 @@ async function ask({ model, prompt, schema, input, extra = NO_TOOLS, run = runCl
     throw stopWork("Claude Code did not answer properly. Try again.");
   }
   if (reply.subtype === "error_max_turns") throw new Error("Claude used all its requests without finishing.");
+  if (reply.is_error && /No conversation found/.test(String(reply.errors))) throw Object.assign(new Error("Claude no longer has this conversation."), { lost: true });
   if (reply.is_error || !reply.structured_output) {
     const message = String(reply.result ?? "no answer").slice(0, 200);
     if (options.router) throw stopWork(/credit|402|balance|budget/i.test(message) ? "Your OpenRouter credits are used up. Add credits, or choose a free model in Settings." : `${options.router.model} on OpenRouter stopped: ${message}`);
@@ -169,20 +170,22 @@ const fixPrompt = thorough => [
   HINT,
   UNTRUSTED,
 ].join(" ");
+const CONTINUE = "The computer or the app was stopped while you worked on this. Your edits are still in the files, but the last one may be incomplete. Read the files you changed again, do what is left, and give your answer.";
 const FIX = object({ solved: flag, cause: text, summary: text });
 
-export async function fix({ issue, folder, session, model, requests, places, guide, tests, problems, thorough, known }, options) {
-  const input = problems
-    ? `The app checked your change and found this. Correct it.\n\n${problems}`
+export async function fix({ issue, folder, session, model, requests, places, guide, tests, problems, thorough, known, continued }, options) {
+  const correct = problems && `The app checked your change and found this. Correct it.\n\n${problems}`;
+  const input = continued ? [CONTINUE, correct].filter(Boolean).join("\n\n")
+    : correct ? correct
     : JSON.stringify({ title: issue.title, text: issue.body.slice(0, 12_000), hint: issue.hint, places_to_start: places, contribution_guide: guide, test_command: tests, project: known?.whole, map: known?.map });
   const extra = [
     "--restricted", "--tools", "Read,Grep,Glob,Edit,Write", "--permission-mode", "acceptEdits",
-    "--max-turns", String(requests), problems ? "--resume" : "--session-id", session,
+    "--max-turns", String(requests), problems || continued ? "--resume" : "--session-id", session,
   ];
   try {
     return await ask({ ...options, model, prompt: fixPrompt(thorough), schema: FIX, input, extra, folder, minutes: thorough ? 75 : 40 });
   } catch (error) {
-    if (!error.stop) error.message = `Claude used its ${requests} requests without finishing.`;
+    if (!error.stop && !error.lost) error.message = `Claude used its ${requests} requests without finishing.`;
     throw error;
   }
 }
