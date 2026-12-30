@@ -204,7 +204,9 @@ nav button, nav .brand { z-index: 1; }
 .say { font-size: 17px; line-height: 1.55; max-width: 720px; margin-bottom: 20px; overflow-wrap: anywhere; }
 .notice { background: var(--warm-soft); color: var(--warm); padding: 14px 18px; border-radius: 12px; margin-bottom: 20px; overflow-wrap: anywhere; }
 .report { white-space: pre-wrap; overflow-wrap: anywhere; }
-.report + .quiet { margin-top: 12px; }
+.report { margin: 0; }
+.report + .quiet, .report + button { margin-top: 12px; }
+strong + .report { margin-top: 6px; }
 .empty { padding: 8px 0; }
 .add { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 8px 12px; margin-bottom: 24px; }
 .add .primary { height: 44px; }
