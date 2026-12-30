@@ -12,7 +12,7 @@ const BAN_WORDS = /(do(es)? not|don['’]t|will not|won['’]t|cannot|can['’]t
 const SKIP_TITLE = /dependency dashboard|\[bot\]|security|vulnerab/i;
 const SKIP_LABELS = /wontfix|won't fix|duplicate|invalid|in progress|security/i;
 const DISCUSS_TITLE = /bounty|proposal|propuesta|\brfc\b|roadmap|tracking issue|umbrella|\bepic\b|discussion|question/i;
-const DISCUSS_LABELS = /bounty|question|discussion|blocked|needs[- ]?(info|design|decision|triage|repro)|\bepic\b/i;
+const DISCUSS_LABELS = /bounty|question|discussion|blocked|needs[- ]?(\w+[- ])?(info|design|decision|triage|repro|review)|waiting on maintainer|no[- ]new[- ](\w+[- ])?pr\b|\bepic\b/i;
 
 const REPRO = /reproduc|minimal example|\bMRE\b/i;
 const EXPECTED = /expected|actual (result|behaviou?r|output)|instead of/i;

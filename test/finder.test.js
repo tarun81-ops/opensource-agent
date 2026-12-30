@@ -19,7 +19,7 @@ test("clear issues are ready, including hard ones", () => {
 });
 
 test("undecided or thin issues need discussion", () => {
-  for (const unclear of [issue({ title: "[Bounty Proposal $100] Python example" }), issue({ title: "[Bug]" }), issue({ body: null }), issue({ labels: ["question"] }), issue({ labels: ["needs-design"] })]) {
+  for (const unclear of [issue({ title: "[Bounty Proposal $100] Python example" }), issue({ title: "[Bug]" }), issue({ body: null }), issue({ labels: ["question"] }), issue({ labels: ["needs-design"] }), issue({ labels: ["bot:needs-product-decision"] }), issue({ labels: ["bot:needs-maintainer-review"] }), issue({ labels: ["bot:no-new-fix-pr"] })]) {
     assert.equal(group(unclear), "discuss", unclear.title);
   }
 });
