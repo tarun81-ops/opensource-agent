@@ -138,18 +138,31 @@ function drawIssues() {
     : make("p", { className: "quiet empty" }, "No projects yet."));
 }
 
+let draft = {};
+function hintBox({ id, hint = "" }) {
+  if (draft.id !== id) draft = { id, text: hint };
+  return make("textarea", { key: "hint", rows: 3, maxLength: 2000, value: draft.text, oninput: event => { draft.text = event.target.value; }, placeholder: "Such as: the cause is in src/cache.py, or: run the tests with tox" });
+}
+
 function drawIssue() {
   const issue = issueById(issueId);
   if (!issue) return go("issues");
   const { id, status, repo, fix } = issue;
   const view = button("View on GitHub", () => attempt(() => api.viewIssue(id)));
   const parts = [];
+  if (status === "stuck") {
+    parts.push(
+      make("h2", {}, "Try again"),
+      make("label", {}, "A hint for Claude, if you have one", hintBox(issue)),
+      make("div", { className: "actions" }, button("Try again", () => attempt(async () => { await api.fixIssue(id, draft.text); draft = {}; }), "primary")));
+  }
   if (status === "queued" || status === "stuck") parts.push(
     make("h2", {}, "Ask first"),
     make("div", { className: "sheet pad" }, make("p", {}, ASK),
-      make("div", { className: "actions" }, button("Copy comment", event => attempt(() => copy(event.target, ASK))), view)),
+      make("div", { className: "actions" }, button("Copy comment", event => attempt(() => copy(event.target, ASK))), view)));
+  if (status === "queued") parts.push(
     make("h2", {}, "When a maintainer agrees"),
-    make("div", { className: "actions" }, button(status === "stuck" ? "Try again" : "Write the fix", () => attempt(() => api.fixIssue(id)), "primary")),
+    make("div", { className: "actions" }, button("Write the fix", () => attempt(() => api.fixIssue(id)), "primary")),
     make("p", { className: "quiet" }, "Also fine if the project says there is no need to ask."));
   const live = state.live?.id === id && status === "solving";
   if (fix?.trail) parts.unshift(keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)));

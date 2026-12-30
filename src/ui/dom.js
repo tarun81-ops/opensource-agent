@@ -31,9 +31,13 @@ export const sheet = (...rows) => make("ul", { className: "sheet" }, ...rows);
 
 /** Replaces what is shown without losing the keyboard's place. */
 export function redraw(place, ...children) {
-  const focused = place.contains(document.activeElement) && document.activeElement.dataset.key;
+  const active = document.activeElement;
+  const focused = place.contains(active) && active.dataset.key;
   place.replaceChildren(...children.filter(Boolean));
-  if (focused) place.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+  const again = focused && place.querySelector(`[data-key="${CSS.escape(focused)}"]`);
+  if (!again) return;
+  again.focus();
+  if (active.tagName === "TEXTAREA") again.setSelectionRange(active.selectionStart, active.selectionEnd);
 }
 
 export function tell(text, isError = false) {

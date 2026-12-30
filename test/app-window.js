@@ -23,6 +23,7 @@ const uses = (name, input) => ({ type: "tool_use", name, input });
 let input = ""; process.stdin.on("data", part => input += part).on("end", () => {
   if (/own unit tests/.test(prompt)) return answer({ possible: true, reason: "", image: "python:3.13-slim", install: "true", test: "python -m compileall -q src" });
   if (/last check/.test(prompt)) return answer({ ok: true, problems: [], title: "Fix it", text: "Fixes the issue. AI (Claude Code) was used." });
+  if (process.argv.includes("--restricted") && process.env.STUCK && !process.argv.includes("--resume") && !JSON.parse(input).hint) return answer({ solved: false, cause: "", summary: "The cause is not clear." });
   if (process.argv.includes("--restricted")) {
     const { readFileSync, writeFileSync } = require("node:fs");
     does(uses("Grep", { pattern: "resolve_color_default" }));

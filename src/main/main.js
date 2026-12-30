@@ -89,7 +89,8 @@ function router() {
   return { key, model: model.id, prices: model, folder };
 }
 
-const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone"];
+const MAX_HINT = 2000;
+const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint"];
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "" })),
   issues: easiestFirst(store.issues).map(issue => Object.fromEntries(VISIBLE.map(key => [key, issue[key]]))),
@@ -277,13 +278,14 @@ const actions = {
     pause?.abort();
     solving?.abort();
   },
-  fixIssue(id) {
+  fixIssue(id, hint = "") {
     const issue = findIssue(id);
     if (!["queued", "stuck"].includes(issue.status)) throw new Error("This issue is not ready to fix");
+    if (typeof hint !== "string" || hint.length > MAX_HINT) throw new Error(`Keep the hint under ${MAX_HINT} characters`);
     if (store.issues.some(item => item.repo === issue.repo && item.id !== id && !item.fix?.pull && ["solving", "waiting", "fixed"].includes(item.status))) {
       throw new Error("Finish the other fix for this project first. The app keeps to one at a time per project.");
     }
-    store.updateIssue(id, { status: "waiting", fix: undefined, retry: issue.status === "stuck" });
+    store.updateIssue(id, { status: "waiting", fix: undefined, retry: issue.status === "stuck", hint: hint.trim() || undefined });
     refresh();
     job ??= work().finally(() => { job = undefined; });
   },
