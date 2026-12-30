@@ -1,5 +1,6 @@
 import { pastView } from "./live.js";
-import { $, api, attempt, button, copy, make, redraw } from "./dom.js";
+import { $, api, attempt, button, coded, copy, make, redraw, tile } from "./dom.js";
+import { cheer } from "./motion.js";
 
 let commit = null, parts = null;
 const rejected = new Set(), decided = new Set();
@@ -47,13 +48,17 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
   const actions = fix.pull ? [button(`View pull request #${fix.pull.number}`, () => attempt(() => api.viewPull(repo, fix.pull.number)), "primary"), button("Open project", () => openProject(repo))]
     : fix.approved ? [button("Write the pull request", () => go("send", id), "primary"), button("Open project", () => openProject(repo)), aside]
     : [
-      button(rejected.size ? "Test the parts I kept" : "Approve fix", () => attempt(() => api.keepParts(id, keep)), "primary", { key: "approve", disabled: !keep.length }),
+      button(rejected.size ? "Test the parts I kept" : "Approve fix", () => attempt(async () => {
+        const whole = !rejected.size;
+        await api.keepParts(id, keep);
+        if (whole) cheer($("review").querySelector(".primary"));
+      }), "primary", { key: "approve", disabled: !keep.length }),
       button("Open project", () => openProject(repo)),
       button("Discard fix", () => { if (confirm("Discard this fix? The issue goes back to the list.")) attempt(() => api.discardFix(id)); }, "plain"),
     ];
   redraw($("review"),
-    button("Back to home", () => go("home"), "link"),
-    make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, issue.title), make("p", { className: "lead" }, `${repo} #${issue.number}`))),
+    button("Back to home", () => go("home"), "back"),
+    make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, ...coded(issue.title)), make("p", { className: "lead" }, tile(repo, "small"), `${repo} #${issue.number}`))),
     gone && !fix.pull && make("p", { className: "notice" }, "This issue has since been closed or taken by someone else."),
     fix.note && make("p", { className: "notice", attributes: { role: "alert" } }, fix.note),
     make("p", { className: "say" }, fix.summary),

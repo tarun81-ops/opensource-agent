@@ -1,5 +1,5 @@
-import { $, api, attempt, button, make, onSubmit, redraw, row, sheet, tag } from "./dom.js";
-import { arrive, countUp } from "./motion.js";
+import { $, api, attempt, button, make, onSubmit, redraw, row, sheet, tag, tile } from "./dom.js";
+import { arrive, cheer, countUp } from "./motion.js";
 import { stats } from "./usage.js";
 
 const SHOWN = 10;
@@ -22,7 +22,7 @@ function mark({ state, draft, checks, review }) {
   return tag(draft ? "Draft" : "Waiting for review");
 }
 
-const line = (pull, detail, text = "View", kind = "plain") => row({ title: pull.title, detail, key: `${pull.repo} ${pull.number}` },
+const line = (pull, detail, text = "View", kind = "plain") => row({ title: pull.title, detail, key: `${pull.repo} ${pull.number}`, repo: pull.repo },
   text === "View" && mark(pull), button(text, () => attempt(() => api.viewPull(pull.repo, pull.number)), kind));
 const place = ({ repo, number }) => `${repo} #${number}`;
 
@@ -88,11 +88,13 @@ export function drawSend(issue, fresh, go) {
   onSubmit(form, async () => {
     await api.sendFix(id, title.value, text.value);
     drafts.delete(id);
-    if (!$("send").hidden) go("pulls");
+    if ($("send").hidden) return;
+    go("pulls");
+    cheer($("pulls").querySelector("h1"));
   });
   redraw($("send"),
-    button("Back to the fix", () => go("review", id), "link", { key: "back" }),
-    make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, "Check the pull request"), make("p", { className: "lead" }, `${repo} #${number}`))),
+    button("Back to the fix", () => go("review", id), "back", { key: "back" }),
+    make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, "Check the pull request"), make("p", { className: "lead" }, tile(repo, "small"), `${repo} #${number}`))),
     form,
     fix.notes && make("h2", {}, "Notes for you"),
     fix.notes && make("p", { className: "sheet pad report" }, fix.notes));

@@ -21,12 +21,12 @@ const RESULTS = { fixed: "Fixed", stuck: "No fix", stopped: "Stopped" };
 
 function show({ rows, tokens, cost, fixes, billed }) {
   $("usage-lead").textContent = all ? "What each fix has used since you started." : "What each fix used this month.";
+  redraw($("usage-time"), ...[["This month", false], ["All time", true]].map(([name, value]) =>
+    button(name, () => { all = value; drawUsage(); }, "", { attributes: { "aria-pressed": String(value === all) } })));
   redraw($("usage-body"),
-    make("div", { className: "choices", attributes: { role: "group", "aria-label": "Time" } }, ...[["This month", false], ["All time", true]].map(([name, value]) =>
-      button(name, () => { all = value; drawUsage(); }, "", { attributes: { "aria-pressed": String(value === all) } }))),
     stats([fixes, fixes === 1 ? "fix" : "fixes", fixes], [short.format(tokens), "tokens"], [money(cost), "at API prices"]),
     rows.length ? sheet(...rows.map(run => row({
-      title: run.kind === "chat" ? "Chat with Claude" : run.id ? run.title : "Rating issues", detail: run.kind === "chat" ? `${run.repo}. ${number.format(run.runs)} ${run.runs === 1 ? "question" : "questions"}` : run.id ? `${run.repo} #${run.number}. ${RESULTS[run.result] ?? ""}.` : `${number.format(run.runs)} ${run.runs === 1 ? "check" : "checks"} for new issues`, key: run.id || "rate",
+      title: run.kind === "chat" ? "Chat with Claude" : run.id ? run.title : "Rating issues", detail: run.kind === "chat" ? `${run.repo}. ${number.format(run.runs)} ${run.runs === 1 ? "question" : "questions"}` : run.id ? `${run.repo} #${run.number}. ${RESULTS[run.result] ?? ""}.` : `${number.format(run.runs)} ${run.runs === 1 ? "check" : "checks"} for new issues`, key: run.id || (run.kind === "chat" ? `chat ${run.repo}` : "rate"), repo: run.repo,
     }, ...amounts(run)))) : make("p", { className: "quiet empty" }, "Nothing yet. What Claude uses is counted from the first check for new issues."),
     make("p", { className: "quiet note" }, [
       billed > 0 && `About ${money(billed)} of this was paid with your OpenRouter credits.`,

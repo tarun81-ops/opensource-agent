@@ -1,8 +1,8 @@
 import { drawAi, setUpAi } from "./ai.js";
-import { $, api, attempt, button, make, onSubmit, redraw, row, sheet, tag, tell } from "./dom.js";
+import { $, api, attempt, button, coded, make, onSubmit, redraw, row, sheet, tag, tell, tile } from "./dom.js";
 import { Dial } from "./dial.js";
 import { clock, keepPlace, liveView, pastView, STAGES, updateLive } from "./live.js";
-import { arrive } from "./motion.js";
+import { arrive, bump, cheer, opened } from "./motion.js";
 import { drawPulls, drawSend } from "./pulls.js";
 import { drawReview } from "./review.js";
 import { drawStorage, setUpStorage } from "./storage.js";
@@ -24,7 +24,7 @@ const GROUPS = [
   ["aside", "Set aside", ["check_ai_rule", "by_hand", "skipped"]],
 ];
 const LABELS = {
-  fixed: ["Fix ready", "good"], sent: ["Pull request open", "good"], solving: ["Working", "warm"], waiting: ["Next in line", "warm"], stuck: ["No fix this time", "bad"],
+  fixed: ["Fix ready", "good"], sent: ["Pull request open", "good"], solving: ["Working", "warm working"], waiting: ["Next in line", "warm"], stuck: ["No fix this time", "bad"],
   unrated: ["Not rated"], discuss: ["Needs discussion"], by_hand: ["AI not allowed", "bad"], check_ai_rule: ["AI rule unclear", "warm"], skipped: ["Set aside"],
 };
 const NAV = { issue: "issues", review: "issues", send: "pulls" };
@@ -38,6 +38,7 @@ const label = issue => tag(...issue.status === "queued" ? (issue.ease >= 8 ? ["E
 const liveOf = id => state.lives.find(live => live.id === id);
 const stepOf = live => live?.entries.findLast(entry => entry.kind === "step")?.text;
 const place = issue => `${issue.repo} #${issue.number}`;
+const about = issue => ({ title: issue.title, key: issue.id, repo: issue.repo, open: () => openIssue(issue) });
 const count = (number, one, many) => `${number} ${number === 1 ? one : many}`;
 
 export function go(next, id = issueId) {
@@ -52,7 +53,7 @@ export function go(next, id = issueId) {
   if (["issue", "review", "send"].includes(page) && issueById(id)) chatAbout(issueById(id).repo);
   $("app").querySelector("main").scrollTop = 0;
   moveMark();
-  drawPage(true);
+  opened(() => drawPage(true));
   arrive($(page));
   $(page).querySelector("h1")?.focus();
 }
@@ -61,6 +62,31 @@ function moveMark() {
   if (!item) return;
   $("mark").style.translate = `0 ${item.offsetTop}px`;
   $("mark").style.height = `${item.offsetHeight}px`;
+}
+
+/** What the side bar says about each page, and the projects with a mark on the ones being worked on. */
+function drawNav() {
+  const of = (...statuses) => state.issues.filter(issue => statuses.includes(issue.status));
+  const needs = of("fixed").filter(issue => !issue.fix.approved).length + of("stuck").length;
+  for (const [id, value] of [["home", needs], ["issues", of("queued").length]]) {
+    const badge = $(`${id}-badge`), text = value ? String(value) : "";
+    badge.hidden = !value;
+    if (badge.textContent === text) continue;
+    badge.textContent = text;
+    if (text) bump(badge);
+  }
+  redraw($("places"), ...state.repos.length ? [make("h2", {}, "Projects"), ...state.repos.map(({ name }) => {
+    const busy = state.lives.some(({ id }) => issueById(id)?.repo === name);
+    const label = `Show ${name}${busy ? ", a fix is being written" : ""}`;
+    return make("button", { type: "button", key: `place ${name}`, title: name, attributes: { "aria-label": label }, onclick: () => page === "workspace" ? openProject(name) : showIssuesOf(name) },
+      tile(name, busy ? "small at-work" : "small"), make("span", { className: "name" }, name.split("/")[1]));
+  })] : []);
+}
+function showIssuesOf(name) {
+  only = name;
+  group = "ready";
+  shown = SHOWN;
+  go("issues");
 }
 const openIssue = issue => go(issue.status === "fixed" ? "review" : "issue", issue.id);
 
@@ -116,14 +142,14 @@ function drawHome() {
   const part = (title, rows) => rows.length ? [title && make("h2", {}, title), sheet(...rows)] : [];
   redraw($("home-lists"),
     ...part("", [
-      ...review.map(issue => row({ title: issue.title, detail: `${place(issue)}. The fix is written and its tests pass.`, key: issue.id }, button("Review fix", () => openIssue(issue), "primary"))),
-      ...stuck.map(issue => row({ title: issue.title, detail: `${place(issue)}. No fix this time.`, key: issue.id }, button("See why", () => openIssue(issue)))),
+      ...review.map(issue => row({ ...about(issue), detail: `${place(issue)}. The fix is written and its tests pass.` }, button("Review fix", () => openIssue(issue), "primary"))),
+      ...stuck.map(issue => row({ ...about(issue), detail: `${place(issue)}. No fix this time.` }, button("See why", () => openIssue(issue)))),
     ]),
-    ...part("Working now", working.map(issue => row({ title: issue.title, detail: [place(issue), stepOf(liveOf(issue.id)) ?? "Waiting for its turn"].join(". "), key: issue.id },
+    ...part("Working now", working.map(issue => row({ ...about(issue), detail: [place(issue), stepOf(liveOf(issue.id)) ?? "Waiting for its turn"].join(". ") },
       button("Pause", () => attempt(() => api.pauseFix(issue.id)), "plain", { key: `pause ${issue.id}`, attributes: { "aria-label": `Pause ${place(issue)}` } }),
       button(liveOf(issue.id) ? "Watch" : "Open", () => openIssue(issue), liveOf(issue.id) ? "primary" : "outline")))),
-    ...part("Approved", kept.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, button("Open pull request", () => go("send", issue.id))))),
-    ...part("Easiest next", next.map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, label(issue), button("Open", () => openIssue(issue))))));
+    ...part("Approved", kept.map(issue => row({ ...about(issue), detail: place(issue) }, button("Open pull request", () => go("send", issue.id))))),
+    ...part("Easiest next", next.map(issue => row({ ...about(issue), detail: place(issue) }, label(issue), button("Open", () => openIssue(issue), "plain opens")))));
 }
 
 function drawIssues() {
@@ -134,15 +160,15 @@ function drawIssues() {
   $("only").hidden = state.repos.length < 2;
   const members = GROUPS.map(([, , statuses]) => state.issues.filter(issue => statuses.includes(issue.status) && (!only || issue.repo === only)));
   $("issues-lead").textContent = state.repos.length ? `Easiest first, from ${count(state.repos.length, "project", "projects")}.` : "Add a project to see its issues.";
-  redraw($("groups"), ...GROUPS.map(([id, name], index) => button(`${name} ${members[index].length}`, () => { group = id; shown = SHOWN; drawIssues(); }, "", { key: id, attributes: { "aria-pressed": String(id === group) } })));
+  redraw($("groups"), ...GROUPS.map(([id, name], index) => make("button", { type: "button", onclick: () => { group = id; shown = SHOWN; drawIssues(); }, key: id, attributes: { "aria-pressed": String(id === group) } }, name, make("span", { className: "count" }, String(members[index].length)))));
   const list = members[GROUPS.findIndex(([id]) => id === group)];
   const ordered = group === "ready" ? list.toSorted((a, b) => Math.min(GROUPS[0][2].indexOf(a.status), 4) - Math.min(GROUPS[0][2].indexOf(b.status), 4)) : list;
   redraw($("issue-list"),
-    ordered.length ? sheet(...ordered.slice(0, shown).map(issue => row({ title: issue.title, detail: place(issue), key: issue.id }, label(issue), button("Open", () => openIssue(issue)))))
+    ordered.length ? sheet(...ordered.slice(0, shown).map(issue => row({ ...about(issue), detail: place(issue) }, label(issue), button("Open", () => openIssue(issue), "plain opens"))))
       : make("p", { className: "quiet empty" }, state.repos.length ? "There is nothing here. Press “Check for new issues” on the Home page." : "No issues yet."),
     ordered.length > shown && button(`Show ${Math.min(SHOWN, ordered.length - shown)} more`, () => { shown += SHOWN; drawIssues(); }, "outline", { key: "more" }));
-  redraw($("projects"), state.repos.length ? sheet(...state.repos.map(({ name, note }) => row({ title: name, detail: note || count(state.issues.filter(issue => issue.repo === name).length, "issue", "issues"), key: name },
-    state.repos.length > 1 && button("Show issues", () => { only = name; group = "ready"; shown = SHOWN; go("issues"); }),
+  redraw($("projects"), state.repos.length ? sheet(...state.repos.map(({ name, note }) => row({ title: name, detail: note || count(state.issues.filter(issue => issue.repo === name).length, "issue", "issues"), key: name, repo: name },
+    state.repos.length > 1 && button("Show issues", () => showIssuesOf(name)),
     button("Open in workspace", () => openProject(name)),
     button("Remove", () => attempt(() => api.removeRepo(name)), "plain", { title: "Removes it from this list. Its folder stays on your computer." }))))
     : make("p", { className: "quiet empty" }, "No projects yet."));
@@ -173,8 +199,8 @@ function drawIssue() {
   const live = status === "solving" && liveOf(id);
   if (fix?.trail) parts.unshift(keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)));
   keepPlace(() => redraw($("issue"),
-    button("Back to issues", () => go("issues"), "link"),
-    make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, issue.title), make("p", { className: "lead" }, place(issue))), label(issue)),
+    button("Back to issues", () => go("issues"), "back"),
+    make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, ...coded(issue.title)), make("p", { className: "lead" }, tile(repo, "small"), place(issue))), label(issue)),
     live ? liveView(live) : make("p", { className: "say" }, status === "solving" ? "Starting" : fix?.problem ?? (status === "queued" ? issue.reason : REASONS[status]) ?? ""),
     fix?.output && keptOpen(`output ${id}`, "What the tests printed", make("pre", { tabIndex: 0 }, fix.output)),
     ...parts,
@@ -219,7 +245,10 @@ function drawPage(fresh = false) {
     drawSend(issue, fresh, go);
   }
   if (page === "issue") {
-    if (issueById(issueId)?.status === "fixed") return go("review");
+    if (issueById(issueId)?.status === "fixed") {
+      go("review");
+      return cheer($("review").querySelector("h1"));
+    }
     drawIssue();
   }
   if (page === "review") {
@@ -233,6 +262,7 @@ export function draw(next) {
   state = next;
   for (const live of state.lives) live.received = performance.now();
   tell(state.message, state.failed);
+  drawNav();
   drawPage();
 }
 
