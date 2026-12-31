@@ -55,6 +55,10 @@ A finished fix can be written again too, with "Redo fix" on its page. The earlie
 
 "Free to fix" lists the issues nobody has a pull request for, and "Already has a pull request" the others. The app compares the texts of the open pull requests and of the issues, in both directions. When you open an issue, it also asks GitHub about that one: pull requests that were merged or closed, and those named in comments. A pull request that neither side names cannot be found this way. For a taken issue you can still write a fix, but the app asks you to read the other one first.
 
+## Which one is most likely to be merged?
+
+"Best chance" on the Issues page, and the list on Home, put the free issues first that maintainers will most likely merge a fix for. Each one says good, fair or low, and its page says why. What counts most is how many recent pull requests from outside its team the project merged, and how fast. Then come what the maintainers said (a label such as "help wanted", an issue they wrote, a reply), how small the change is, how surely the project wants it, its age, and earlier tries that were closed. The app asks GitHub again about the first few, so that none is already done. It is an estimate, because the maintainers decide.
+
 ## Opening a pull request
 
 The page of a finished fix shows the pull request description: what was wrong, what changed and how it was tested. Under it are notes only for you, in simple words: how the change works and what a maintainer may ask. Read them before you approve, or use them to write your own text.

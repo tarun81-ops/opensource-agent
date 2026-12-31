@@ -1,5 +1,6 @@
 import { drawAi, setUpAi } from "./ai.js";
 import { $, api, attempt, button, coded, make, onSubmit, redraw, row, sheet, tag, tell, tile } from "./dom.js";
+import { bestFirst, canStart, chanceBox, chanceLine, chanceTag } from "./chance.js";
 import { askPulls, claimBox, claimLine, claimTag } from "./claim.js";
 import { Dial } from "./dial.js";
 import { clock, keepPlace, liveView, pastView, STAGES, updateLive } from "./live.js";
@@ -10,7 +11,7 @@ import { drawStorage, setUpStorage } from "./storage.js";
 import { setTheme, theme } from "./theme.js";
 import { drawUsage } from "./usage.js";
 
-const SHOWN = 30;
+const SHOWN = 30, SUGGESTED = 10;
 const REASONS = {
   unrated: "This has not been rated yet. The app rates up to 100 issues of a project at a time, the most promising first. Check for new issues to rate more.",
   discuss: "The maintainers or the reporter need to say more before anyone writes code.",
@@ -32,7 +33,7 @@ const LABELS = {
 /** What the person has started or set aside stays where it was, also when someone else is doing the same. */
 const OWN = ["fixed", "solving", "waiting", "stuck", "skipped"];
 const groupOf = issue => issue.claim.taken && !OWN.includes(issue.status) ? "taken" : GROUPS.find(([, , statuses]) => statuses.includes(issue.status))[0];
-const isReady = issue => issue.status === "queued" && !issue.claim.taken;
+const TABS = [["best", "Best chance"], ...GROUPS];
 const NAV = { issue: "issues", review: "issues", send: "pulls" };
 
 export let state = { repos: [], issues: [], lives: [] };
@@ -74,7 +75,7 @@ function moveMark() {
 function drawNav() {
   const of = (...statuses) => state.issues.filter(issue => statuses.includes(issue.status));
   const needs = of("fixed").filter(issue => !issue.fix.approved).length + of("stuck").length;
-  for (const [id, value] of [["home", needs], ["issues", state.issues.filter(isReady).length]]) {
+  for (const [id, value] of [["home", needs], ["issues", state.issues.filter(canStart).length]]) {
     const badge = $(`${id}-badge`), text = value ? String(value) : "";
     badge.hidden = !value;
     if (badge.textContent === text) continue;
@@ -125,7 +126,7 @@ function turnDial() {
     homeMiddle.name.textContent = STAGES[live.stage] ?? "Starting";
     return homeDial.set({ stage: live.stage, seconds: time / 1000 });
   }
-  const ready = issues.filter(isReady).length;
+  const ready = issues.filter(canStart).length;
   homeMiddle.value.textContent = String(ready);
   homeMiddle.name.textContent = checking ? "Checking issues" : "ready to fix";
   homeDial.set({ busy: checking });
@@ -135,7 +136,7 @@ function drawHome() {
   const of = status => state.issues.filter(issue => issue.status === status);
   const review = of("fixed").filter(issue => !issue.fix.approved), stuck = of("stuck"), kept = of("fixed").filter(issue => issue.fix.approved && !issue.fix.pull);
   const needs = review.length + stuck.length, empty = !state.repos.length;
-  const solving = of("solving"), working = [...solving, ...of("waiting")], next = state.issues.filter(isReady).slice(0, 3);
+  const solving = of("solving"), working = [...solving, ...of("waiting")], best = bestFirst(state.issues).slice(0, 3), next = best.length ? best : state.issues.filter(canStart).slice(0, 3);
   $("home-title").textContent = empty ? "Add your first project" : needs ? count(needs, "thing needs you", "things need you") : solving.length > 1 ? `Writing ${solving.length} fixes` : solving.length ? "Writing a fix" : working.length ? "A fix is waiting" : "Nothing needs you right now";
   $("home-lead").textContent = empty ? "The app reads its open issues and finds the ones you can fix."
     : solving.length > 1 ? `In ${new Intl.ListFormat("en").format(solving.map(({ repo }) => repo))}.`
@@ -153,7 +154,7 @@ function drawHome() {
       button("Pause", () => attempt(() => api.pauseFix(issue.id)), "plain", { key: `pause ${issue.id}`, attributes: { "aria-label": `Pause ${place(issue)}` } }),
       button(liveOf(issue.id) ? "Watch" : "Open", () => openIssue(issue), liveOf(issue.id) ? "primary" : "outline")))),
     ...part("Approved", kept.map(issue => row({ ...about(issue), detail: place(issue) }, button("Open pull request", () => go("send", issue.id))))),
-    ...part("Easiest next", next.map(issue => row({ ...about(issue), detail: place(issue) }, label(issue), button("Open", () => openIssue(issue), "plain opens")))));
+    ...part(best.length ? "Best chance to be merged" : "Easiest next", next.map(issue => row({ ...about(issue), detail: best.length ? `${place(issue)}. ${chanceLine(issue)}.` : place(issue) }, best.length ? chanceTag(issue) : label(issue), button("Open", () => openIssue(issue), "plain opens")))));
 }
 
 /** GitHub shows more issues than the list, so this says where the others went. */
@@ -171,20 +172,27 @@ function tally({ name, note, counts }) {
   ].join(" ");
 }
 
+function bestLead([{ chance }], alone) {
+  const first = alone ? `${chance.record.text}.` : "The free issues with the best chance of a merge first. It is an estimate.";
+  return chance.level === "low" ? `${first} A project that merges more work from outside gives you a better chance.` : first;
+}
+
 function drawIssues() {
   if (!state.repos.some(({ name }) => name === only)) only = "";
   const names = ["", ...state.repos.map(({ name }) => name)];
   if (String([...$("only").options].map(({ value }) => value)) !== String(names)) $("only").replaceChildren(...names.map(name => make("option", { value: name }, name || "All projects")));
   $("only").value = only;
   $("only").hidden = state.repos.length < 2;
-  const members = GROUPS.map(([id]) => state.issues.filter(issue => groupOf(issue) === id && (!only || issue.repo === only)));
-  $("issues-lead").textContent = only || state.repos.length === 1 ? tally(state.repos.find(({ name }) => name === only) ?? state.repos[0]) : state.repos.length ? `Easiest first, from ${count(state.repos.length, "project", "projects")}.` : "Add a project to see its issues.";
-  redraw($("groups"), ...GROUPS.map(([id, name], index) => make("button", { type: "button", onclick: () => { group = id; shown = SHOWN; drawIssues(); }, key: id, attributes: { "aria-pressed": String(id === group) } }, name, make("span", { className: "count" }, String(members[index].length)))));
-  const list = members[GROUPS.findIndex(([id]) => id === group)];
+  const here = state.issues.filter(issue => !only || issue.repo === only), best = bestFirst(here).slice(0, SUGGESTED);
+  const members = TABS.map(([id]) => id === "best" ? best : here.filter(issue => groupOf(issue) === id));
+  const alone = only || state.repos.length === 1;
+  $("issues-lead").textContent = group === "best" && best.length ? bestLead(best, alone) : only || state.repos.length === 1 ? tally(state.repos.find(({ name }) => name === only) ?? state.repos[0]) : state.repos.length ? `Easiest first, from ${count(state.repos.length, "project", "projects")}.` : "Add a project to see its issues.";
+  redraw($("groups"), ...TABS.map(([id, name], index) => make("button", { type: "button", onclick: () => { group = id; shown = SHOWN; drawIssues(); }, key: id, attributes: { "aria-pressed": String(id === group) } }, name, make("span", { className: "count" }, String(members[index].length)))));
+  const list = members[TABS.findIndex(([id]) => id === group)];
   const ordered = group === "ready" ? list.toSorted((a, b) => Math.min(GROUPS[0][2].indexOf(a.status), 4) - Math.min(GROUPS[0][2].indexOf(b.status), 4)) : list;
   redraw($("issue-list"),
-    ordered.length ? sheet(...ordered.slice(0, shown).map(issue => row({ ...about(issue), detail: `${place(issue)}. ${issue.fix?.pull ? "Yours is open" : claimLine(issue)}.` }, label(issue), button("Open", () => openIssue(issue), "plain opens"))))
-      : make("p", { className: "quiet empty" }, state.checking ? "Still checking. Issues appear here as soon as they are read." : state.repos.length ? "There is nothing here. Press “Check for new issues” to look again." : "No issues yet."),
+    ordered.length ? sheet(...ordered.slice(0, shown).map(issue => row({ ...about(issue), detail: `${place(issue)}. ${group === "best" ? chanceLine(issue, alone) : issue.fix?.pull ? "Yours is open" : claimLine(issue)}.` }, group === "best" ? chanceTag(issue) : label(issue), button("Open", () => openIssue(issue), "plain opens"))))
+      : make("p", { className: "quiet empty" }, state.checking ? "Still checking. Issues appear here as soon as they are read." : group === "best" && state.repos.length ? "Press “Check for new issues”, and the app reads which projects merge work from outside and suggests issues here." : state.repos.length ? "There is nothing here. Press “Check for new issues” to look again." : "No issues yet."),
     ordered.length > shown && button(`Show ${Math.min(SHOWN, ordered.length - shown)} more`, () => { shown += SHOWN; drawIssues(); }, "outline", { key: "more" }));
   redraw($("projects"), state.repos.length ? sheet(...state.repos.map(repo => row({ title: repo.name, detail: tally(repo), key: repo.name, repo: repo.name },
     state.repos.length > 1 && button("Show issues", () => showIssuesOf(repo.name)),
@@ -231,6 +239,7 @@ function drawIssue() {
     fix?.output && keptOpen(`output ${id}`, "What the tests printed", make("pre", { tabIndex: 0 }, fix.output)),
     issue.again && make("p", { className: "quiet" }, "The earlier fix is kept until a new one is ready. Pause brings it back."),
     claimBox(issue, () => drawPage()),
+    canStart(issue) && issue.chance && chanceBox(issue),
     ...parts,
     make("h2", {}, "Report"),
     make("div", { className: "sheet pad report" }, issue.body || "No description"),

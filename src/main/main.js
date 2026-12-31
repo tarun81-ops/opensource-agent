@@ -10,6 +10,7 @@ import { Account } from "./account.js";
 import { about, Chats, named } from "./chat.js";
 import * as claude from "./claude.js";
 import { Copies } from "./copies.js";
+import { chanceOf, suggested } from "./chances.js";
 import { claimOf, duplicate, pullsOf } from "./claims.js";
 import { collect, easiestFirst } from "./finder.js";
 import { GitHub, isRepo, parseRepo } from "./github.js";
@@ -97,9 +98,18 @@ async function lookForPulls(id, again, known) {
   const github = new GitHub({ token, signal: AbortSignal.timeout(60_000), fetch: net.fetch, wait: async () => {
     throw new Error(`GitHub answers no more questions right now. Try again later${token ? "" : ", or sign in to GitHub, which allows many more"}.`);
   } });
-  const [{ closed, pulls }, me] = await Promise.all([pullsOf(github, repo, number), token ? github.me() : undefined]);
-  store.updateIssue(id, { asked: Date.now(), gone: closed, pulls: pulls.map(pull => ({ ...pull, mine: pull.by === me?.login })) });
+  const [{ closed, pulls, replied }, me] = await Promise.all([pullsOf(github, repo, number), token ? github.me() : undefined]);
+  store.updateIssue(id, { asked: Date.now(), gone: closed, replied, pulls: pulls.map(pull => ({ ...pull, mine: pull.by === me?.login })) });
   refresh();
+}
+const SURE = 5, MAX_LOOKS = 8;
+/** Asks GitHub about the issues that are suggested first, so that none of them has turned out to be done already. */
+async function confirmSuggested(signal, token) {
+  for (let looks = 0; looks < MAX_LOOKS; looks++) {
+    const next = suggested(store.issues, store.counts).slice(0, SURE).find(({ asked }) => !(asked > Date.now() - ASKED_FOR));
+    if (!next || signal.aborted) return;
+    await lookForPulls(next.id, false, token);
+  }
 }
 function refuseDuplicate(id) {
   const claim = claimOf(findIssue(id));
@@ -119,7 +129,7 @@ const MAX_HINT = 2000;
 const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint", "halt"];
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "", counts: store.counts[name] })),
-  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress), again: Boolean(issue.earlier), pulls: issue.pulls ?? [], asked: issue.asked, claim: claimOf(issue) })),
+  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress), again: Boolean(issue.earlier), pulls: issue.pulls ?? [], asked: issue.asked, claim: claimOf(issue), chance: chanceOf(issue, store.counts[issue.repo]?.outside) })),
   checking: Boolean(pause), lives: [...fixes.values()].flatMap(({ trail }) => trail ? [trail.snapshot()] : []), message, failed, settings: store.settings, name: account.name,
   ai: { use: store.ai.use, model: store.ai.model, hasKey: Boolean(store.ai.key) },
 });
@@ -167,6 +177,10 @@ async function start(repos) {
       collect: repo => collect(github, repo),
       rate: (issues, rules) => claude.rate(issues, { rules, signal: control.signal, router: through, watch: event => spending.add(event) }),
     });
+    say("Looking again at the issues with the best chance");
+    // Without a GitHub sign-in this can run into its limit. The issue pages ask again.
+    await confirmSuggested(control.signal, github.token).catch(() => {});
+    control.signal.throwIfAborted();
     pause = undefined;
     const ready = store.issues.filter(issue => issue.status === "queued" && !claimOf(issue).taken).length;
     const missed = Object.keys(store.notes).length;
@@ -312,7 +326,7 @@ const openChats = () => new Chats({
   facts: (repo, view, question) => {
     const live = [...fixes.values()].find(fix => fix.repo === repo)?.trail?.snapshot();
     const issues = easiestFirst(store.issues);
-    return { ...about({ repo, issues, live, view: viewed(view) }), named_issues: named(question, repo, issues) };
+    return { ...about({ repo, issues, live, view: viewed(view), outside: store.counts[repo]?.outside }), named_issues: named(question, repo, issues) };
   },
   ask: async (request, { repo, signal, tell }) => {
     const through = router(), spending = new Spending(through?.prices), began = Date.now();

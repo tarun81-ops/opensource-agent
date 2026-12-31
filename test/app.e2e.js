@@ -47,7 +47,20 @@ await check(async () => {
   await nav("Issues");
   await page.locator("#issues-lead", { hasText: /\d+ free issues? here\. GitHub has \d+ open: \d+ already/ }).waitFor();
   await page.locator("#check", { hasText: "Check for new issues" }).waitFor();
+  await page.locator("#groups").getByRole("button", { name: "Best chance" }).click();
+  await page.locator("#issue-list li", { hasText: /(Good|Fair|Low) chance/ }).first().waitFor();
+  assert.ok(await page.locator("#issue-list li").count() <= 10);
+  await page.waitForTimeout(900);
+  await shot("37-best-chance");
+  await page.locator("#issue-list").getByRole("button", { name: "Open" }).first().click();
+  await page.locator("#issue .chance", { hasText: /pull requests from outside its team/ }).waitFor();
+  await page.waitForTimeout(900);
+  await shot("38-why");
+  await nav("Issues");
+  await page.locator("#groups").getByRole("button", { name: "Free to fix" }).click();
   await nav("Home");
+  await page.getByRole("heading", { name: "Best chance to be merged" }).waitFor();
+  await page.waitForTimeout(900);
   await shot("04-home");
 
   await page.keyboard.press("Control+l");

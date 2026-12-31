@@ -1,4 +1,5 @@
 import { claimOf } from "./claims.js";
+import { chanceOf } from "./chances.js";
 import { chat } from "./claude.js";
 
 const MAX_MESSAGES = 200;
@@ -17,7 +18,7 @@ const statusOf = issue => {
 };
 
 /** What the app knows about one project, for a question about it. Nothing from another project is in it. */
-export function about({ repo, issues, live, view }) {
+export function about({ repo, issues, live, view, outside }) {
   const own = issues.filter(issue => issue.repo === repo);
   const working = own.find(issue => issue.id === live?.id);
   return {
@@ -29,7 +30,8 @@ export function about({ repo, issues, live, view }) {
     fixes: own.filter(({ fix }) => fix).map(({ number, title, fix }) => ({
       issue: number, title, cause: fix.cause, summary: fix.summary, problem: fix.problem, files: fix.files, description: fix.text, approved: fix.approved, pull_request: fix.pull?.number,
     })).slice(0, 5),
-    issues: own.slice(0, MAX_ISSUES).map(issue => ({ number: issue.number, title: issue.title, status: statusOf(issue), ease: issue.ease, reason: issue.reason })),
+    issues: own.slice(0, MAX_ISSUES).map(issue => ({ number: issue.number, title: issue.title, status: statusOf(issue), ease: issue.ease, reason: issue.reason, chance_of_merge: issue.status === "queued" && !claimOf(issue).taken ? chanceOf(issue, outside)?.level : undefined })),
+    outside_pull_requests: outside,
     issues_left_out: Math.max(0, own.length - MAX_ISSUES) || undefined,
     open_file: view,
   };
