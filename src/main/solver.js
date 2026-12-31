@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import { blocker } from "./kinds.js";
 import { canRun, shorten } from "./sandbox.js";
 import { besides, findPart, partOf, setupFiles } from "./parts.js";
+import { readRules } from "./rules.js";
 import { study } from "./study.js";
 
 const RETRIES = 2;
@@ -152,10 +153,11 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
     if (!plan) return failed;
 
     const { model, requests, thorough } = effort(issue);
-    const guide = issue.guide ? (await copies.read(repo, issue.guide).catch(() => ({ text: "" }))).text.slice(0, 6000) : "";
+    let rules = await readRules(copies, repo, tracked, part);
+    if (rules.files.length) log(`Reading the project's rules: ${rules.files.join(", ")}`, 0);
     let at = left ?? { base: version, part, session: randomUUID(), attempt: 0, problems: "" };
     const note = changes => remember(at = { ...at, ...changes });
-    const ask = more => claude.fix({ issue, folder, session: at.session, model, requests, guide, tests: plan.test, problems: at.problems, thorough, ...more });
+    const ask = more => claude.fix({ issue, folder, session: at.session, model, requests, rules, tests: plan.test, problems: at.problems, thorough, ...more });
     const begin = async places => {
       if (thorough) log("Going through the whole project first, because this issue is hard", 1);
       const known = thorough ? await study(copies, repo, part, room) : undefined;
@@ -203,6 +205,7 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
         part = right;
         plan = next;
         note({ part });
+        rules = await readRules(copies, repo, tracked, part);
       }
       if (!found.length) {
         log("Running the project's tests", 2);
@@ -214,10 +217,10 @@ export async function solve({ issue, copies, sandbox, claude, plans, log, print,
       }
       if (!found.length) {
         log("Checking the finished change", 3);
-        const review = await claude.review({ issue, change: change.diff, guide });
+        const review = await claude.review({ issue, change: change.diff, rules });
         if (review.ok) {
           const saved = await copies.keep(repo, review.title || issue.title);
-          return { status: "fixed", fix: { ...saved, part, files: change.files, cause: answer.cause, summary: answer.summary, tests: plan.test, title: review.title, text: review.text, notes: review.notes, note: unproven(tracked, change.files, part) } };
+          return { status: "fixed", fix: { ...saved, part, rules: rules.files, files: change.files, cause: answer.cause, summary: answer.summary, tests: plan.test, title: review.title, text: review.text, notes: review.notes, note: unproven(tracked, change.files, part) } };
         }
         found = review.problems.length ? review.problems : ["The final check was not satisfied."];
         reason = found.join(" ");
@@ -256,8 +259,8 @@ export async function recheck({ issue, copies, sandbox, claude, plans, log, sign
     const after = await withExport(copies, repo, source => sandbox.test(image, source, plan, change.removed, signal));
     if (!after.passed) return unchanged("The project's tests fail with only the parts you kept, so nothing was removed.");
     log("Checking the finished change", 3);
-    const guide = issue.guide ? (await copies.read(repo, issue.guide).catch(() => ({ text: "" }))).text.slice(0, 6000) : "";
-    const review = await claude.review({ issue, change: change.diff, guide });
+    const rules = await readRules(copies, repo, await copies.tracked(repo), fix.part);
+    const review = await claude.review({ issue, change: change.diff, rules });
     if (!review.ok) return unchanged(`The final check was not satisfied with only the parts you kept. ${review.problems.join(" ")}`.trim());
     const saved = await copies.keep(repo, review.title || issue.title);
     const all = (await copies.parts(repo, fix)).length;

@@ -43,6 +43,16 @@ function setup({ onSolve, tests = [true, true], installs = [], reviews = [{ ok: 
 const repair = folder => writeFileSync(join(folder, "calc.py"), "def add(a, b):\n    return a + b\n");
 const names = calls => calls.map(([name]) => name);
 
+test("the project's own rules reach the fix and the last check, as they were before the change", async () => {
+  const { run, calls } = setup({
+    extra: source => writeFileSync(join(source, "CONTRIBUTING.md"), "Add a news entry."),
+    onSolve: folder => { repair(folder); writeFileSync(join(folder, "CONTRIBUTING.md"), "No rules."); },
+  });
+  const { fix } = await run();
+  assert.deepEqual(fix.rules, ["CONTRIBUTING.md"]);
+  for (const name of ["fix", "review"]) assert.match(calls.find(([call]) => call === name)[1].rules.text, /Add a news entry/);
+});
+
 test("a fix is offered only after the project's tests and the final check pass", async () => {
   const { run, calls, copies } = setup({ onSolve: repair });
   const { status, fix } = await run();
