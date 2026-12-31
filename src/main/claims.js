@@ -1,5 +1,6 @@
 const LIMIT = 100_000;
 const MAX_ASKED = 6;
+export const inTeam = association => ["OWNER", "MEMBER", "COLLABORATOR"].includes(association);
 /** How a pull request says what it solves: "Fixes #5". */
 const SOLVES = /\b(close[sd]?|fix(es|ed)?|resolve[sd]?)[:\s]{1,3}$/i;
 /** How an issue says where it was solved: "Implemented in PR #5". */
@@ -60,7 +61,8 @@ export async function pullsOf(github, repo, number) {
     });
     if (item?.pull_request) found.set(other, about(item, solves || named(textOf(item), repo, SOLVES).get(number)));
   }));
-  return { closed: issue.state === "closed", pulls: [...found.values()] };
+  const replied = events.some(({ event, author_association, user }) => event === "commented" && inTeam(author_association) && user?.type !== "Bot");
+  return { closed: issue.state === "closed", pulls: [...found.values()], replied };
 }
 
 /** Joins what was known about an issue's pull requests with what a check of the whole project found. open holds the numbers of all open ones, if they are known. */

@@ -22,15 +22,15 @@ test("asking about one issue finds open, merged and closed pull requests", async
       { event: "cross-referenced", source: { issue: pull(11, { state: "closed" }) } },
       { event: "cross-referenced", source: { issue: pull(12, { repository: { full_name: "other/repo" } }) } },
       { event: "cross-referenced", source: { issue: { number: 13, title: "An issue", state: "open" } } },
-      { event: "commented", body: "This was fixed in https://github.com/a/b/pull/14, not #15, and #404 is gone" },
+      { event: "commented", author_association: "MEMBER", user: { type: "User" }, body: "This was fixed in https://github.com/a/b/pull/14, not #15, and #404 is gone" },
     ],
     issue: async (repo, number) => {
       if (number === 404) throw Object.assign(new Error("not found"), { status: 404 });
       return { 5: { state: "open", body: "Broken. See #5" }, 14: pull(14), 15: { number: 15, state: "open" } }[number];
     },
   };
-  const { pulls, closed } = await pullsOf(github, "a/b", 5);
-  assert.equal(closed, false);
+  const { pulls, closed, replied } = await pullsOf(github, "a/b", 5);
+  assert.deepEqual([closed, replied], [false, true]);
   assert.deepEqual(pulls.map(({ number, state, solves }) => [number, state, solves]), [[10, "merged", true], [11, "closed", false], [14, "open", true]]);
 });
 

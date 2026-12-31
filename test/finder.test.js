@@ -7,8 +7,8 @@ const issue = (extra = {}) => ({
   number: 1, title: "Parser crashes on empty input", body: BODY, comments: 0, author_association: "NONE",
   labels: [], ...extra, ...(extra.labels ? { labels: extra.labels.map(name => ({ name })) } : {}),
 });
-const fakeGitHub = ({ issues = [], linked = [], pulls = [], files = {}, open, free }) => ({
-  searchAll: async query => query.includes("is:pr") ? pulls : query.includes(" linked:pr") ? linked : issues,
+const fakeGitHub = ({ issues = [], linked = [], pulls = [], done = [], files = {}, open, free }) => ({
+  searchAll: async query => query.includes("is:closed") ? done : query.includes("is:pr") ? pulls : query.includes(" linked:pr") ? linked : issues,
   count: async query => query.includes("no:assignee") ? free ?? issues.length : open ?? issues.length,
   file: async (repo, path) => files[path] ?? null,
 });
@@ -20,7 +20,7 @@ test("clear issues are ready, including hard ones", () => {
 });
 
 test("undecided or thin issues need discussion", () => {
-  for (const unclear of [issue({ title: "[Bounty Proposal $100] Python example" }), issue({ title: "[Bug]" }), issue({ body: null }), issue({ labels: ["question"] }), issue({ labels: ["needs-design"] }), issue({ labels: ["bot:needs-product-decision"] }), issue({ labels: ["bot:needs-maintainer-review"] }), issue({ labels: ["bot:no-new-fix-pr"] })]) {
+  for (const unclear of [issue({ title: "[Bounty Proposal $100] Python example" }), issue({ title: "[Bug]" }), issue({ title: "Meta Issue for Project Opinions" }), issue({ body: null }), issue({ labels: ["question"] }), issue({ labels: ["needs-design"] }), issue({ labels: ["bot:needs-product-decision"] }), issue({ labels: ["bot:needs-maintainer-review"] }), issue({ labels: ["bot:no-new-fix-pr"] })]) {
     assert.equal(group(unclear), "discuss", unclear.title);
   }
 });
@@ -74,14 +74,15 @@ test("collecting sorts issues and marks the taken ones", async () => {
 });
 
 test("the numbers say where the other open issues went", async () => {
+  const none = { merged: 0, closed: 0, waiting: 0, days: undefined };
   const github = fakeGitHub({
     issues: [issue({ number: 1 }), issue({ number: 2 }), issue({ number: 3, labels: ["duplicate"] })],
     pulls: [{ title: "x", body: "Fixes #2" }], open: 10,
   });
-  assert.deepEqual((await collect(github, "a/b")).counts, { open: 10, taken: 8, left: 1, unread: 0 });
+  assert.deepEqual((await collect(github, "a/b")).counts, { open: 10, taken: 8, left: 1, unread: 0, outside: none });
   const many = fakeGitHub({ issues: Array.from({ length: 1000 }, (_, at) => issue({ number: at + 1 })), open: 6000, free: 2500 });
   const { counts, complete } = await collect(many, "a/b");
-  assert.deepEqual([counts, complete], [{ open: 6000, taken: 3500, left: 0, unread: 1500 }, false]);
+  assert.deepEqual([counts, complete], [{ open: 6000, taken: 3500, left: 0, unread: 1500, outside: none }, false]);
 });
 
 test("a title that is only a hidden comment gives way to the first line of the text", async () => {
@@ -116,4 +117,11 @@ test("only a contributing file is shown as the guide", async () => {
   const guide = async files => (await readProject(fakeGitHub({ files }), "a/b")).guide;
   assert.equal(await guide({ ".github/pull_request_template.md": "x", "docs/CONTRIBUTING.md": "x" }), "docs/CONTRIBUTING.md");
   assert.equal(await guide({ ".github/pull_request_template.md": "x" }), null);
+});
+
+test("collecting also reads how the project treats outside pull requests", async () => {
+  const at = new Date().toISOString(), one = { user: { login: "ana" }, author_association: "CONTRIBUTOR", created_at: at, closed_at: at };
+  const { issues, counts } = await collect(fakeGitHub({ issues: [issue({ author_association: "MEMBER", created_at: at })], done: [{ ...one, pull_request: { merged_at: at } }, { ...one, pull_request: {} }] }), "a/b");
+  assert.deepEqual(counts.outside, { merged: 1, closed: 1, waiting: 0, days: 0 });
+  assert.deepEqual([issues[0].byTeam, issues[0].opened], [true, at]);
 });

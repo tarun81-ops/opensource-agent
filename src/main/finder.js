@@ -1,4 +1,5 @@
-import { openPulls } from "./claims.js";
+import { outsideOf } from "./chances.js";
+import { inTeam, openPulls } from "./claims.js";
 import { important } from "./rules.js";
 
 const GUIDES = ["CONTRIBUTING.md", "contributing.md", "CONTRIBUTING.rst", "CONTRIBUTING", ".github/CONTRIBUTING.md", ".github/contributing.md", "docs/CONTRIBUTING.md", "docs/contributing.md", "docs/contributing.rst"];
@@ -14,7 +15,7 @@ const BAN_WORDS = /(do(es)? not|don['’]t|will not|won['’]t|cannot|can['’]t
 
 const SKIP_TITLE = /dependency dashboard|\[bot\]|security|vulnerab/i;
 const SKIP_LABELS = /wontfix|won't fix|duplicate|invalid|in progress|security/i;
-const DISCUSS_TITLE = /bounty|proposal|propuesta|\brfc\b|roadmap|tracking issue|umbrella|\bepic\b|discussion|question/i;
+const DISCUSS_TITLE = /bounty|proposal|propuesta|\brfc\b|roadmap|tracking issue|umbrella|\bmeta[- ]issue\b|\bepic\b|discussion|question/i;
 const DISCUSS_LABELS = /bounty|question|discussion|blocked|needs[- ]?(\w+[- ])?(info|design|decision|triage|repro|review)|waiting on maintainer|no[- ]new[- ](\w+[- ])?pr\b|\bepic\b/i;
 
 const REPRO = /reproduc|minimal example|\bMRE\b/i;
@@ -26,6 +27,8 @@ const CLAIM = /(i['’]?ll|i will|can i|i['’]d like to|i would like to|let me|
 const READ_LIMIT = 20_000;
 /** Pages of 100 issues that already have a pull request. More of them would only slow the check down. */
 const TAKEN_PAGES = 3;
+/** Pages of 100 finished pull requests, to see how the project treats people from outside its team. */
+const DONE_PAGES = 2;
 
 export const isClaim = comment => CLAIM.test(comment.slice(0, READ_LIMIT));
 
@@ -61,7 +64,7 @@ export function score(issue, needsServices = false) {
   const text = `${issue.title}\n${issue.body ?? ""}`.slice(0, READ_LIMIT);
   const points = [
     [REPRO.test(text), 3], [EXPECTED.test(text), 2], [FILE_PATH.test(text), 2], [ERROR_TEXT.test(text), 1],
-    [text.includes("```"), 1], [["OWNER", "MEMBER", "COLLABORATOR"].includes(issue.author_association), 2],
+    [text.includes("```"), 1], [inTeam(issue.author_association), 2],
     [issue.labels.some(label => label.name.toLowerCase() === "bug"), 1], [needsServices, -2],
   ];
   return points.reduce((sum, [applies, value]) => sum + (applies ? value : 0), 0);
@@ -81,6 +84,7 @@ export async function collect(github, repo) {
   const free = complete ? issues.length : await github.count(untaken);
   const linked = open > free ? await github.searchAll(`${all} linked:pr`, TAKEN_PAGES) : [];
   const pulls = await github.searchAll(`repo:${repo} is:pr is:open`);
+  const done = await github.searchAll(`repo:${repo} is:pr is:closed`, DONE_PAGES, "updated");
   const known = openPulls([...issues, ...linked], pulls, repo);
   const mentioned = issues.filter(issue => known.has(issue.number)).length;
   const everything = new Map([...linked.map(issue => ({ ...issue, linked: true })), ...issues].map(issue => [issue.number, issue]));
@@ -89,14 +93,14 @@ export async function collect(github, repo) {
     if (!kind) return [];
     return [{
       id: `${repo}#${issue.number}`, repo, number: issue.number, title: issue.title, body: issue.body ?? "", comments: issue.comments, labels: issue.labels.map(label => label.name).slice(0, 15),
-      pulls: known.get(issue.number) ?? [], linked: issue.linked,
+      pulls: known.get(issue.number) ?? [], linked: issue.linked, opened: issue.created_at, byTeam: inTeam(issue.author_association),
       score: score(issue, project.needsServices),
       ...project,
       status: project.aiBanned ? "by_hand" : kind === "discuss" ? "discuss" : "unrated",
     }];
   });
   const listed = sorted.filter(issue => !issue.linked && !issue.pulls.length).length;
-  const counts = { open, taken: Math.max(0, open - free) + mentioned, left: issues.length - mentioned - listed, unread: free - issues.length };
+  const counts = { open, taken: Math.max(0, open - free) + mentioned, left: issues.length - mentioned - listed, unread: free - issues.length, outside: outsideOf(done, pulls) };
   // Of more than that, GitHub search does not give all.
   return { issues: sorted, complete, counts, rules, open: pulls.length < 1000 ? pulls.map(({ number }) => number) : undefined };
 }

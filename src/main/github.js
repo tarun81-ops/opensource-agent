@@ -76,8 +76,8 @@ export class GitHub {
   pullsFrom = (repo, head) => this.#api(`repos/${repo}/pulls?${new URLSearchParams({ head, state: "all" })}`);
   openPull = (repo, pull) => this.#api(`repos/${repo}/pulls`, "POST", pull);
 
-  search(query, page = 1, size = 100) {
-    return this.#api(`search/issues?${new URLSearchParams({ q: query, sort: "created", per_page: size, page })}`);
+  search(query, page = 1, size = 100, sort = "created") {
+    return this.#api(`search/issues?${new URLSearchParams({ q: query, sort, per_page: size, page })}`);
   }
 
   async count(query) {
@@ -109,10 +109,10 @@ export class GitHub {
     return events;
   }
 
-  async searchAll(query, pages = 10) {
+  async searchAll(query, pages = 10, sort) {
     const items = [];
     for (let page = 1; page <= pages; page++) {
-      const result = await this.search(query, page);
+      const result = await this.search(query, page, 100, sort);
       items.push(...result.items);
       if (result.items.length < 100) break;
     }
