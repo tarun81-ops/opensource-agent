@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { childEnv, fix, plan, rate } from "../src/main/claude.js";
+import { childEnv, fix, plan, rate, review } from "../src/main/claude.js";
 
 const issues = [{ id: "a/b#1", title: "t", body: "b".repeat(5000), aiQuotes: [], needsServices: false }];
 const verdict = { id: "a/b#1", ease: 9, ready: true, ai_rule: "none", reason: "small" };
@@ -16,6 +16,29 @@ test("Claude gets no tools and a shortened issue", async () => {
   await rate(issues, { run: async (args, input) => { call = { args, input }; return answer([verdict])(); } });
   assert.equal(call.args[call.args.indexOf("--tools") + 1], "");
   assert.ok(call.input.length < 2000);
+});
+
+test("a project's rules are sent once, however many of its issues are rated", async () => {
+  let sent;
+  const two = [{ ...issues[0], repo: "a/b", labels: ["accepted"] }, { ...issues[0], id: "a/b#2", repo: "a/b" }];
+  await rate(two, { rules: { "a/b": "Features need an accepted issue." }, run: async (args, input) => { sent = input; return answer([verdict])(); } });
+  assert.equal(sent.split("Features need an accepted issue.").length, 2);
+  const { projects, issues: asked } = JSON.parse(sent);
+  assert.equal(projects["a/b"].contribution_rules, "Features need an accepted issue.");
+  assert.deepEqual(asked.map(({ project, labels }) => [project, labels]), [["a/b", ["accepted"]], ["a/b", []]]);
+});
+
+test("the fix and the last check are told to follow the project's rules", async () => {
+  const calls = [];
+  const run = async (args, input) => { calls.push({ prompt: args[args.indexOf("--system-prompt") + 1], input: JSON.parse(input) }); return { stdout: JSON.stringify({ structured_output: {} }) }; };
+  const rules = { files: ["CONTRIBUTING.md"], text: "Add a news entry.", template: "## Why" };
+  await fix({ issue: { title: "t", body: "b" }, folder: "/copy", session: "s", model: "sonnet", requests: 20, places: "", rules, tests: "" }, { run });
+  await review({ issue: { number: 1, title: "t", body: "b" }, change: "+x", rules }, { run });
+  for (const { prompt, input } of calls) {
+    assert.match(prompt, /rules holds the project's own/);
+    assert.equal(input.rules, "Add a news entry.");
+  }
+  assert.equal(calls[1].input.pull_request_template, "## Why");
 });
 
 test("only valid ratings for the asked issues are kept", async () => {
@@ -34,7 +57,7 @@ test("being signed out and being missing are explained", async () => {
 test("the Solver is confined to the project and keeps one conversation across retries", async () => {
   const calls = [];
   const run = async (args, input, options) => { calls.push({ args, input, options }); return { stdout: JSON.stringify({ structured_output: { solved: true, cause: "", summary: "" } }) }; };
-  const request = { issue: { title: "t", body: "b" }, folder: "/copy", session: "s", model: "sonnet", requests: 20, places: "", guide: "", tests: "" };
+  const request = { issue: { title: "t", body: "b" }, folder: "/copy", session: "s", model: "sonnet", requests: 20, places: "", tests: "" };
   await fix(request, { run });
   await fix({ ...request, problems: "FAILED" }, { run });
   for (const { args, options } of calls) {

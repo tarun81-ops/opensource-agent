@@ -1,4 +1,6 @@
-const GUIDES = ["CONTRIBUTING.md", "CONTRIBUTING.rst", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md"];
+import { important } from "./rules.js";
+
+const GUIDES = ["CONTRIBUTING.md", "contributing.md", "CONTRIBUTING.rst", "CONTRIBUTING", ".github/CONTRIBUTING.md", ".github/contributing.md", "docs/CONTRIBUTING.md", "docs/contributing.md", "docs/contributing.rst"];
 const POLICY_FILES = [
   ...GUIDES,
   "AI_POLICY.md", ".github/AI_POLICY.md", "AGENTS.md",
@@ -33,11 +35,13 @@ export async function readProject(github, repo) {
   const read = paths => Promise.all(paths.map(path => github.file(repo, path)));
   const [policies, services] = await Promise.all([read(POLICY_FILES), read(SERVICE_FILES)]);
   const quotes = policies.filter(Boolean).flatMap(aiSentences);
+  const guide = GUIDES.findIndex((_, index) => policies[index]);
   return {
+    rules: guide < 0 ? "" : important(policies[guide], 5000),
     aiQuotes: [...new Set(quotes.map(quote => quote.slice(0, 300)))].slice(0, 8),
     aiBanned: quotes.some(quote => BAN_WORDS.test(quote)),
     needsServices: services.some(text => text !== null),
-    guide: GUIDES.find((_, index) => policies[index]) ?? null,
+    guide: GUIDES[guide] ?? null,
   };
 }
 
@@ -72,7 +76,7 @@ const visible = text => text.replace(/<!--[^]*?-->/g, "").trim();
 const titleOf = ({ title, body, number }) => visible(title) || visible((body ?? "").slice(0, READ_LIMIT)).split(/\r?\n/)[0].slice(0, 120) || `Issue ${number}`;
 
 export async function collect(github, repo) {
-  const project = await readProject(github, repo);
+  const { rules, ...project } = await readProject(github, repo);
   const all = `repo:${repo} is:issue is:open`, untaken = `${all} no:assignee -linked:pr`;
   const open = await github.count(all);
   const issues = (await github.searchAll(untaken)).map(issue => ({ ...issue, title: titleOf(issue) }));
@@ -85,14 +89,14 @@ export async function collect(github, repo) {
     const kind = group(issue);
     if (!kind || taken.has(issue.number)) return [];
     return [{
-      id: `${repo}#${issue.number}`, repo, number: issue.number, title: issue.title, body: issue.body ?? "", comments: issue.comments,
+      id: `${repo}#${issue.number}`, repo, number: issue.number, title: issue.title, body: issue.body ?? "", comments: issue.comments, labels: issue.labels.map(label => label.name).slice(0, 15),
       score: score(issue, project.needsServices),
       ...project,
       status: project.aiBanned ? "by_hand" : kind === "discuss" ? "discuss" : "unrated",
     }];
   });
   const counts = { open, taken: Math.max(0, open - free) + mentioned, left: issues.length - mentioned - sorted.length, unread: free - issues.length };
-  return { issues: sorted, complete, counts };
+  return { issues: sorted, complete, counts, rules };
 }
 
 export function statusAfterRating({ ai_rule, ready }) {

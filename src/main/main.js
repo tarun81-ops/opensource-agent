@@ -146,7 +146,7 @@ async function start(repos) {
       store, repos: [...repos.keys()].filter(repo => store.repos.includes(repo)),
       log: text => say(`${[...repos.values()].filter(Boolean).join(" ")} ${text}`.trim()), signal: control.signal,
       collect: repo => collect(github, repo),
-      rate: issues => claude.rate(issues, { signal: control.signal, router: through, watch: event => spending.add(event) }),
+      rate: (issues, rules) => claude.rate(issues, { rules, signal: control.signal, router: through, watch: event => spending.add(event) }),
     });
     pause = undefined;
     const ready = store.issues.filter(issue => issue.status === "queued").length;

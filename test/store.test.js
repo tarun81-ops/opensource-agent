@@ -98,6 +98,12 @@ test("a very large project is rated in parts, the most promising issues first", 
   assert.deepEqual(rated, ["5", "4", "3", "2", "1"]);
 });
 
+test("each project's rules go along with its issues", async () => {
+  const store = withRepo(), seen = [];
+  await run(store, { collect: async () => ({ issues: [found(1)], complete: true, rules: "Use tabs." }), rate: async (batch, rules) => { seen.push(rules); return []; } });
+  assert.deepEqual(seen, [{ "a/b": "Use tabs." }]);
+});
+
 test("a repo removed while it is being checked does not come back", async () => {
   const store = withRepo();
   await run(store, { collect: async () => { store.removeRepo("a/b"); return { issues: [found(1)], complete: true }; } });

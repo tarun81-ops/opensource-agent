@@ -60,6 +60,12 @@ test("only this project's issue numbers count as taken", () => {
   assert.deepEqual([...mentionedIssues(pulls, "a/b")].sort(), [3, 4, 5]);
 });
 
+test("the guide and the labels are there when an issue is rated", async () => {
+  const { issues, rules } = await collect(fakeGitHub({ issues: [issue({ labels: ["accepted"] })], files: { "contributing.md": "Features need an accepted issue." } }), "a/b");
+  assert.equal(rules, "Features need an accepted issue.");
+  assert.deepEqual([issues[0].labels, issues[0].guide], [["accepted"], "contributing.md"]);
+});
+
 test("collecting sorts issues and leaves out taken ones", async () => {
   const github = fakeGitHub({
     issues: [issue({ number: 1 }), issue({ number: 2 }), issue({ number: 4, labels: ["question"] })],
