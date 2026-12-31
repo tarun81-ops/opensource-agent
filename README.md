@@ -1,6 +1,6 @@
 # Contributions
 
-A desktop code editor for open source contributions. Add a GitHub project, and it reads its open issues by itself and sorts them into "ready to fix" and "needs discussion", easiest first. Issues that already have someone or a pull request are left out, and the app says how many. "Check for new issues" looks again. Projects that ban AI are flagged.
+A desktop code editor for open source contributions. Add a GitHub project, and it reads its open issues by itself and sorts them into "ready to fix" and "needs discussion", easiest first. Every issue says whether someone already has a pull request for it, so you can pick one that is free. Issues with a person assigned are left out, and the app says how many. "Check for new issues" looks again. Projects that ban AI are flagged.
 
 For an issue that is ready, it can write the fix: Claude Code reads the code and changes a private copy, the project's own tests run in Docker, and a second model checks the change. Both follow the project's own rules: its contribution guide, its file for coding agents and its pull request template, which the app reads for every project. You see it only if all of that passed. Then you keep or reject each part. If you reject some, the tests and the check run again on what is left. For a hard issue, Claude first goes through the whole project: all of it when it is small, otherwise a map of every file and what it defines, and then every part connected with the issue. If the computer or the app stops in the middle of a fix, the app goes on where it was the next time you open it, once Docker runs. A fix that you paused waits for you. In a repo with several projects, the app finds the one the issue is about and tests that. If the fix turns out to belong to another one, that one is tested instead. If installing it fails, Claude gets the error and corrects the commands, twice at most.
 
@@ -51,11 +51,15 @@ The issue says why. You can write a hint, such as where the cause is or how the 
 
 A finished fix can be written again too, with "Redo fix" on its page. The earlier fix stays until a new one is ready, and comes back when the new try finds nothing or is paused. A fix that is already in a pull request stays as it is.
 
+## Is it already done?
+
+"Free to fix" lists the issues nobody has a pull request for, and "Already has a pull request" the others. The app compares the texts of the open pull requests and of the issues, in both directions. When you open an issue, it also asks GitHub about that one: pull requests that were merged or closed, and those named in comments. A pull request that neither side names cannot be found this way. For a taken issue you can still write a fix, but the app asks you to read the other one first.
+
 ## Opening a pull request
 
 The page of a finished fix shows the pull request description: what was wrong, what changed and how it was tested. Under it are notes only for you, in simple words: how the change works and what a maintainer may ask. Read them before you approve, or use them to write your own text.
 
-Approve a fix, check the title and description, and press "Open pull request". The app makes your copy of the project on GitHub, sends the fix there as one commit in your name, and opens the pull request. Nothing is sent before you press the button. It refuses when the issue has been closed, when you already have an open pull request in that project, or when the description does not say that AI was used.
+Approve a fix, check the title and description, and press "Open pull request". The app makes your copy of the project on GitHub, sends the fix there as one commit in your name, and opens the pull request. Nothing is sent before you press the button. If someone else has a pull request for the same issue, it says that yours would be a duplicate and sends it only if you insist. It refuses when the issue has been closed, when you already have an open pull request in that project, or when the description does not say that AI was used.
 
 The Pull requests page lists what you have open, merged and closed in public projects, and puts the ones where a maintainer is waiting for you on top. The Usage page shows the tokens and the API price of each fix.
 

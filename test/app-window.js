@@ -99,6 +99,7 @@ export async function github(repo) {
         return answer({ number: 42 }, 201);
       }
       if (pathname.endsWith("/pulls")) return answer([]);
+      if (pathname.endsWith("/timeline")) return answer(globalThis.rival ? [{ event: "cross-referenced", source: { issue: { number: 77, title: "The same fix", state: "open", body: `Fixes #${pathname.split("/").at(-2)}`, user: { login: "rival" }, pull_request: {} } } }] : []);
       if (pathname.includes("/issues/")) return answer({ state: "open" });
       return answer({ default_branch: "main", archived: false });
     };

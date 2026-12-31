@@ -45,7 +45,7 @@ await check(async () => {
   await page.getByRole("button", { name: "Check for new issues" }).click();
   await page.getByText(/issues are ready to fix/).waitFor({ timeout: 90_000 });
   await nav("Issues");
-  await page.locator("#issues-lead", { hasText: /\d+ issues? here\. GitHub has \d+ open: \d+ already/ }).waitFor();
+  await page.locator("#issues-lead", { hasText: /\d+ free issues? here\. GitHub has \d+ open: \d+ already/ }).waitFor();
   await page.locator("#check", { hasText: "Check for new issues" }).waitFor();
   await nav("Home");
   await shot("04-home");

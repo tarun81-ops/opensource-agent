@@ -1,5 +1,6 @@
 import { drawAi, setUpAi } from "./ai.js";
 import { $, api, attempt, button, coded, make, onSubmit, redraw, row, sheet, tag, tell, tile } from "./dom.js";
+import { askPulls, claimBox, claimLine, claimTag } from "./claim.js";
 import { Dial } from "./dial.js";
 import { clock, keepPlace, liveView, pastView, STAGES, updateLive } from "./live.js";
 import { arrive, bump, cheer, opened } from "./motion.js";
@@ -19,7 +20,8 @@ const REASONS = {
   waiting: "Waiting for its turn. It starts by itself when another fix is done. Settings says how many run at the same time.",
 };
 const GROUPS = [
-  ["ready", "Ready to fix", ["fixed", "solving", "waiting", "stuck", "queued", "unrated"]],
+  ["ready", "Free to fix", ["fixed", "solving", "waiting", "stuck", "queued", "unrated"]],
+  ["taken", "Already has a pull request", []],
   ["discuss", "Needs discussion", ["discuss"]],
   ["aside", "Set aside", ["check_ai_rule", "by_hand", "skipped"]],
 ];
@@ -27,6 +29,10 @@ const LABELS = {
   fixed: ["Fix ready", "good"], sent: ["Pull request open", "good"], solving: ["Working", "warm working"], waiting: ["Next in line", "warm"], stuck: ["No fix this time", "bad"],
   unrated: ["Not rated"], discuss: ["Needs discussion"], by_hand: ["AI not allowed", "bad"], check_ai_rule: ["AI rule unclear", "warm"], skipped: ["Set aside"],
 };
+/** What the person has started or set aside stays where it was, also when someone else is doing the same. */
+const OWN = ["fixed", "solving", "waiting", "stuck", "skipped"];
+const groupOf = issue => issue.claim.taken && !OWN.includes(issue.status) ? "taken" : GROUPS.find(([, , statuses]) => statuses.includes(issue.status))[0];
+const isReady = issue => issue.status === "queued" && !issue.claim.taken;
 const NAV = { issue: "issues", review: "issues", send: "pulls" };
 
 export let state = { repos: [], issues: [], lives: [] };
@@ -34,7 +40,7 @@ let page = "home", issueId = null, group = "ready", only = "", shown = SHOWN, op
 const open = new Set();
 
 const issueById = id => state.issues.find(issue => issue.id === id);
-const label = issue => tag(...issue.status === "queued" ? (issue.ease >= 8 ? ["Easy", "good"] : issue.ease >= 4 ? ["Medium", "warm"] : ["Hard"]) : LABELS[issue.fix?.pull ? "sent" : issue.status]);
+const label = issue => groupOf(issue) === "taken" && claimTag(issue) || tag(...issue.status === "queued" ? (issue.ease >= 8 ? ["Easy", "good"] : issue.ease >= 4 ? ["Medium", "warm"] : ["Hard"]) : LABELS[issue.fix?.pull ? "sent" : issue.status]);
 const liveOf = id => state.lives.find(live => live.id === id);
 const stepOf = live => live?.entries.findLast(entry => entry.kind === "step")?.text;
 const place = issue => `${issue.repo} #${issue.number}`;
@@ -68,7 +74,7 @@ function moveMark() {
 function drawNav() {
   const of = (...statuses) => state.issues.filter(issue => statuses.includes(issue.status));
   const needs = of("fixed").filter(issue => !issue.fix.approved).length + of("stuck").length;
-  for (const [id, value] of [["home", needs], ["issues", of("queued").length]]) {
+  for (const [id, value] of [["home", needs], ["issues", state.issues.filter(isReady).length]]) {
     const badge = $(`${id}-badge`), text = value ? String(value) : "";
     badge.hidden = !value;
     if (badge.textContent === text) continue;
@@ -119,7 +125,7 @@ function turnDial() {
     homeMiddle.name.textContent = STAGES[live.stage] ?? "Starting";
     return homeDial.set({ stage: live.stage, seconds: time / 1000 });
   }
-  const ready = issues.filter(issue => issue.status === "queued").length;
+  const ready = issues.filter(isReady).length;
   homeMiddle.value.textContent = String(ready);
   homeMiddle.name.textContent = checking ? "Checking issues" : "ready to fix";
   homeDial.set({ busy: checking });
@@ -129,7 +135,7 @@ function drawHome() {
   const of = status => state.issues.filter(issue => issue.status === status);
   const review = of("fixed").filter(issue => !issue.fix.approved), stuck = of("stuck"), kept = of("fixed").filter(issue => issue.fix.approved && !issue.fix.pull);
   const needs = review.length + stuck.length, empty = !state.repos.length;
-  const solving = of("solving"), working = [...solving, ...of("waiting")], next = of("queued").slice(0, 3);
+  const solving = of("solving"), working = [...solving, ...of("waiting")], next = state.issues.filter(isReady).slice(0, 3);
   $("home-title").textContent = empty ? "Add your first project" : needs ? count(needs, "thing needs you", "things need you") : solving.length > 1 ? `Writing ${solving.length} fixes` : solving.length ? "Writing a fix" : working.length ? "A fix is waiting" : "Nothing needs you right now";
   $("home-lead").textContent = empty ? "The app reads its open issues and finds the ones you can fix."
     : solving.length > 1 ? `In ${new Intl.ListFormat("en").format(solving.map(({ repo }) => repo))}.`
@@ -152,12 +158,12 @@ function drawHome() {
 
 /** GitHub shows more issues than the list, so this says where the others went. */
 function tally({ name, note, counts }) {
-  const listed = state.issues.filter(issue => issue.repo === name).length;
+  const listed = state.issues.filter(issue => issue.repo === name && !issue.claim.taken).length;
   if (note) return note;
-  if (!counts) return listed ? count(listed, "issue", "issues") : state.checking ? "Reading its issues now" : "Not checked yet";
+  if (!counts) return listed ? count(listed, "free issue", "free issues") : state.checking ? "Reading its issues now" : "Not checked yet";
   const { open, taken, left, unread } = counts, number = value => value.toLocaleString("en");
   return [
-    `${count(listed, "issue", "issues")} here. GitHub has ${number(open)} open:`,
+    `${count(listed, "free issue", "free issues")} here. GitHub has ${number(open)} open:`,
     `${new Intl.ListFormat("en").format([
       `${number(taken)} already ${taken === 1 ? "has" : "have"} someone or a pull request`,
       left && `${number(left)} left out (security, duplicate or declined)`, unread && `${number(unread)} older ones not read`,
@@ -171,13 +177,13 @@ function drawIssues() {
   if (String([...$("only").options].map(({ value }) => value)) !== String(names)) $("only").replaceChildren(...names.map(name => make("option", { value: name }, name || "All projects")));
   $("only").value = only;
   $("only").hidden = state.repos.length < 2;
-  const members = GROUPS.map(([, , statuses]) => state.issues.filter(issue => statuses.includes(issue.status) && (!only || issue.repo === only)));
+  const members = GROUPS.map(([id]) => state.issues.filter(issue => groupOf(issue) === id && (!only || issue.repo === only)));
   $("issues-lead").textContent = only || state.repos.length === 1 ? tally(state.repos.find(({ name }) => name === only) ?? state.repos[0]) : state.repos.length ? `Easiest first, from ${count(state.repos.length, "project", "projects")}.` : "Add a project to see its issues.";
   redraw($("groups"), ...GROUPS.map(([id, name], index) => make("button", { type: "button", onclick: () => { group = id; shown = SHOWN; drawIssues(); }, key: id, attributes: { "aria-pressed": String(id === group) } }, name, make("span", { className: "count" }, String(members[index].length)))));
   const list = members[GROUPS.findIndex(([id]) => id === group)];
   const ordered = group === "ready" ? list.toSorted((a, b) => Math.min(GROUPS[0][2].indexOf(a.status), 4) - Math.min(GROUPS[0][2].indexOf(b.status), 4)) : list;
   redraw($("issue-list"),
-    ordered.length ? sheet(...ordered.slice(0, shown).map(issue => row({ ...about(issue), detail: place(issue) }, label(issue), button("Open", () => openIssue(issue), "plain opens"))))
+    ordered.length ? sheet(...ordered.slice(0, shown).map(issue => row({ ...about(issue), detail: `${place(issue)}. ${issue.fix?.pull ? "Yours is open" : claimLine(issue)}.` }, label(issue), button("Open", () => openIssue(issue), "plain opens"))))
       : make("p", { className: "quiet empty" }, state.checking ? "Still checking. Issues appear here as soon as they are read." : state.repos.length ? "There is nothing here. Press “Check for new issues” to look again." : "No issues yet."),
     ordered.length > shown && button(`Show ${Math.min(SHOWN, ordered.length - shown)} more`, () => { shown += SHOWN; drawIssues(); }, "outline", { key: "more" }));
   redraw($("projects"), state.repos.length ? sheet(...state.repos.map(repo => row({ title: repo.name, detail: tally(repo), key: repo.name, repo: repo.name },
@@ -209,21 +215,22 @@ function drawIssue() {
     parts.push(
       make("h2", {}, "Try again"),
       make("label", {}, "A hint for Claude, if you have one", hintBox(issue)),
-      make("div", { className: "actions" }, button("Try again", () => attempt(async () => { await api.fixIssue(id, draft.text); draft = {}; }), "primary")));
+      make("div", { className: "actions" }, button("Try again", () => attempt(async () => { await api.fixIssue(id, draft.text, false, issue.claim.taken); draft = {}; }), "primary")));
   }
   if (status === "queued") parts.push(
     halt && make("p", { className: "notice", attributes: { role: "alert" } }, `The fix stopped. ${halt}`),
     begun && make("p", { className: "quiet" }, `${halt ? "It" : "A fix for this was started and then paused. It"} can go on from there.`),
-    make("div", { className: "actions" }, button(begun ? "Continue the fix" : "Write the fix", () => attempt(() => api.fixIssue(id, issue.hint)), "primary"),
-      begun && button("Start again", () => attempt(() => api.fixIssue(id, issue.hint, true)))));
+    make("div", { className: "actions" }, button(begun ? "Continue the fix" : issue.claim.taken ? "Write a fix anyway" : "Write the fix", () => attempt(() => api.fixIssue(id, issue.hint, false, issue.claim.taken)), issue.claim.taken ? "outline" : "primary"),
+      begun && button("Start again", () => attempt(() => api.fixIssue(id, issue.hint, true, issue.claim.taken)))));
   const live = status === "solving" && liveOf(id);
   if (fix?.trail) parts.unshift(keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)));
   keepPlace(() => redraw($("issue"),
     button("Back to issues", () => go("issues"), "back"),
     make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, ...coded(issue.title)), make("p", { className: "lead" }, tile(repo, "small"), place(issue))), label(issue)),
-    live ? liveView(live) : make("p", { className: "say" }, status === "solving" ? "Starting" : fix?.problem ?? (status === "queued" ? issue.reason : REASONS[status]) ?? ""),
+    live ? liveView(live) : make("p", { className: "say" }, status === "solving" ? "Starting" : groupOf(issue) === "taken" ? "" : fix?.problem ?? (status === "queued" ? issue.reason : REASONS[status]) ?? ""),
     fix?.output && keptOpen(`output ${id}`, "What the tests printed", make("pre", { tabIndex: 0 }, fix.output)),
     issue.again && make("p", { className: "quiet" }, "The earlier fix is kept until a new one is ready. Pause brings it back."),
+    claimBox(issue, () => drawPage()),
     ...parts,
     make("h2", {}, "Report"),
     make("div", { className: "sheet pad report" }, issue.body || "No description"),
@@ -265,6 +272,7 @@ function drawPage(fresh = false) {
     if (!issue?.fix?.approved || issue.fix.pull && fresh) return go(issue ? "review" : "issues");
     drawSend(issue, fresh, go);
   }
+  if (fresh && ["issue", "review", "send"].includes(page) && issueById(issueId)) askPulls(issueId, () => drawPage());
   if (page === "issue") {
     if (issueById(issueId)?.status === "fixed") {
       go("review");

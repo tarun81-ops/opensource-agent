@@ -66,7 +66,14 @@ await check(async () => {
   await page.getByText("Say in the description that AI was used").waitFor();
   await page.getByLabel("Description").fill("The default is kept now. AI (Claude Code) was used.");
   await shot("20-pull-request-text");
+  await app.evaluate(() => { globalThis.rival = true; });
   await page.getByRole("button", { name: "Open pull request" }).click();
+  await page.getByText("Pull request #77 by rival is already open for this issue").waitFor();
+  await page.locator("#send").getByText("Someone is already doing this").waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.sent), [], "nothing is sent while someone else has a pull request");
+  await shot("35-duplicate");
+  await page.getByLabel("I have read the other pull request").check();
+  await page.getByRole("button", { name: "Open a duplicate anyway" }).click();
   await page.getByRole("heading", { name: "Waiting for you" }).waitFor({ timeout: 60_000 });
   await page.getByText("Keep the default colour").waitFor();
   await page.waitForTimeout(1200);
@@ -112,7 +119,9 @@ await check(async () => {
   await page.getByLabel("Colours").selectOption("dark");
 
   await openIssue(1);
-  await write();
+  await page.locator("#issue").getByText("Someone is already doing this").waitFor();
+  await shot("36-taken");
+  await page.getByRole("button", { name: "Write a fix anyway" }).click();
   // A fix that was sent does not hold up the next one. Quit in the middle of it.
   await page.getByText("Running the project's tests").first().waitFor({ timeout: 120_000 });
 }, async () => {

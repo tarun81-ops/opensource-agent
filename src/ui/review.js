@@ -1,5 +1,6 @@
 import { pastView } from "./live.js";
 import { $, api, attempt, button, coded, copy, make, redraw, tile } from "./dom.js";
+import { claimBox } from "./claim.js";
 import { cheer } from "./motion.js";
 
 let commit = null, parts = null;
@@ -62,6 +63,7 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen, redoBox })
     gone && !fix.pull && make("p", { className: "notice" }, "This issue has since been closed or taken by someone else."),
     !fix.rules && !fix.pull && make("p", { className: "notice" }, "This fix was written before the app followed the project’s own rules. You can have it written again below."),
     fix.note && make("p", { className: "notice", attributes: { role: "alert" } }, fix.note),
+    !fix.pull && claimBox(issue, redo),
     make("p", { className: "say" }, fix.summary),
     fix.rejected && make("p", { className: "quiet" }, `You left out ${fix.rejected === 1 ? "1 part" : `${fix.rejected} parts`} of the first version, so this summary may mention more than is here.`),
     ...(parts ? parts.map(part => fix.approved ? make("article", { className: "part" }, make("header", {}, make("span", { className: "path" }, part.path)), lines(part)) : partBox(part, redo)) : [make("p", { className: "quiet" }, "Loading the changes")]),

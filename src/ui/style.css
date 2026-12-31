@@ -322,6 +322,10 @@ pre { margin: 0; max-height: 320px; overflow: auto; font: 13px/1.6 var(--mono); 
 .lines .number { flex: none; width: 60px; padding-right: 14px; text-align: right; color: var(--quiet); }
 .lines .sign { flex: none; width: 18px; color: var(--quiet); }
 code { font: inherit; white-space: pre; tab-size: 4; padding-right: 18px; }
+.claim { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 16px; margin: 18px 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--sheet); }
+.claim.taken { border-color: color-mix(in srgb, var(--warm) 45%, var(--line)); background: var(--warm-soft); }
+.claim.free { border-color: color-mix(in srgb, var(--good) 40%, var(--line)); background: var(--good-soft); }
+.claim > .sheet { grid-column: 1 / -1; margin: 10px 0 4px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 26px 0; }
 .facts li { position: relative; min-width: 0; overflow-wrap: anywhere; padding-left: 28px; display: flex; flex-direction: column; }
 .facts li::before { content: "✓" / ""; position: absolute; left: 0; color: var(--good); font-weight: 600; }
