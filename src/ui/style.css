@@ -89,6 +89,7 @@ textarea { display: block; width: 100%; margin-top: 7px; padding: 14px; border: 
 [type=checkbox]:checked::before { clip-path: inset(-3px); }
 ::placeholder { color: var(--quiet); opacity: 1; }
 label { font-weight: 500; }
+#review .quiet + label { display: block; margin-top: 14px; }
 label > input:not([type=checkbox], [type=radio]) { display: block; width: 100%; margin-top: 7px; font-weight: 400; }
 .tick { display: flex; align-items: center; gap: 12px; min-height: 40px; font-weight: 400; }
 [role=switch] { appearance: none; width: 48px; height: 28px; border-radius: 99px; border: 1px solid var(--field); background: var(--sheet); cursor: pointer; padding: 3px; margin: 0; transition: background .25s, border-color .25s; }

@@ -49,6 +49,8 @@ On Windows, Docker keeps everything in one file. It uses freed space again, but 
 
 The issue says why. You can write a hint, such as where the cause is or how the tests are started, and press "Try again". Claude reads it apart from the issue, as your own words, and the app also uses it to find the right code. The hint stays on this computer and goes only to the AI model.
 
+A finished fix can be written again too, with "Redo fix" on its page. The earlier fix stays until a new one is ready, and comes back when the new try finds nothing or is paused. A fix that is already in a pull request stays as it is.
+
 ## Opening a pull request
 
 The page of a finished fix shows the pull request description: what was wrong, what changed and how it was tested. Under it are notes only for you, in simple words: how the change works and what a maintainer may ask. Read them before you approve, or use them to write your own text.

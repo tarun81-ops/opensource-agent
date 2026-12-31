@@ -23,6 +23,23 @@ await check(async () => {
   await shot("25-hint");
   await page.getByRole("button", { name: "Try again" }).click();
   await page.locator(".part").first().waitFor({ timeout: 200_000 });
-  assert.equal(await page.getByText("Look: The default").count(), 0);
+  assert.equal(await page.getByLabel("What should be different").inputValue(), "Look: The default is read in src/click/globals.py");
+
+  const fixNow = () => page.evaluate(() => window.contributions.state().then(({ issues }) => issues.find(({ fix }) => fix?.commit)?.fix));
+  const first = await fixNow();
+  await page.getByRole("button", { name: "Approve fix" }).click();
+  await page.getByRole("button", { name: "Write the pull request" }).waitFor();
+  await page.getByLabel("What should be different").fill("");
+  await page.getByRole("button", { name: "Redo fix" }).click();
+  await page.getByText("The earlier fix is kept until a new one is ready").waitFor();
+  await page.getByText("Writing it again gave no new fix").waitFor({ timeout: 200_000 });
+  assert.deepEqual([(await fixNow()).commit, (await fixNow()).approved], [first.commit, true]);
+  await page.locator(".part").first().waitFor();
+  await page.getByLabel("What should be different").fill("Follow the changelog rule");
+  await page.getByRole("button", { name: "Redo fix" }).scrollIntoViewIfNeeded();
+  await shot("34-redo");
+  await page.getByRole("button", { name: "Redo fix" }).click();
+  await page.getByRole("button", { name: "Approve fix" }).waitFor({ timeout: 200_000 });
+  assert.notEqual((await fixNow()).commit, first.commit);
 });
 console.log("Hint test passed");

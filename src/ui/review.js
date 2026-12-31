@@ -30,7 +30,7 @@ function partBox(part, redo) {
 
 const fact = (title, text) => make("li", {}, make("strong", {}, title), make("span", { className: "quiet" }, text));
 
-export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
+export function drawReview(issue, fresh, { go, openProject, keptOpen, redoBox }) {
   const { id, repo, fix, gone } = issue;
   if (commit !== fix.commit || fresh) {
     if (commit !== fix.commit) { rejected.clear(); decided.clear(); parts = null; }
@@ -42,7 +42,7 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
       if (!$("review").hidden) redo();
     });
   }
-  const redo = () => drawReview(issue, false, { go, openProject, keptOpen });
+  const redo = () => drawReview(issue, false, { go, openProject, keptOpen, redoBox });
   const keep = parts?.filter(part => !rejected.has(part.id)).map(part => part.id) ?? [];
   const aside = button("Set aside", () => attempt(() => api.setSkipped(id, true)), "plain", { title: "Frees this project for its next fix. You can bring it back later." });
   const actions = fix.pull ? [button(`View pull request #${fix.pull.number}`, () => attempt(() => api.viewPull(repo, fix.pull.number)), "primary"), button("Open project", () => openProject(repo))]
@@ -60,6 +60,7 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
     button("Back to home", () => go("home"), "back"),
     make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, ...coded(issue.title)), make("p", { className: "lead" }, tile(repo, "small"), `${repo} #${issue.number}`))),
     gone && !fix.pull && make("p", { className: "notice" }, "This issue has since been closed or taken by someone else."),
+    !fix.rules && !fix.pull && make("p", { className: "notice" }, "This fix was written before the app followed the project’s own rules. You can have it written again below."),
     fix.note && make("p", { className: "notice", attributes: { role: "alert" } }, fix.note),
     make("p", { className: "say" }, fix.summary),
     fix.rejected && make("p", { className: "quiet" }, `You left out ${fix.rejected === 1 ? "1 part" : `${fix.rejected} parts`} of the first version, so this summary may mention more than is here.`),
@@ -73,5 +74,6 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
     fix.trail && keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)),
     make("div", { className: "actions" }, ...actions),
     make("p", { className: "quiet" }, fix.pull ? "The pull request is open. Replies from the maintainers show on the Pull requests page." : fix.approved ? "The fix is kept on this computer. You can read and change the text before anything is sent to GitHub."
-      : rejected.size ? "The tests and the final check run again with only the parts you keep." : "Approving keeps the fix on this computer. Nothing is posted to GitHub."));
+      : rejected.size ? "The tests and the final check run again with only the parts you keep." : "Approving keeps the fix on this computer. Nothing is posted to GitHub."),
+    ...(fix.pull ? [] : redoBox(issue)));
 }

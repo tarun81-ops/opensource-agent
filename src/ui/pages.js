@@ -193,6 +193,13 @@ function hintBox({ id, hint = "" }) {
   return make("textarea", { key: "hint", rows: 3, maxLength: 2000, value: draft.text, oninput: event => { draft.text = event.target.value; }, placeholder: "Such as: the cause is in src/cache.py, or: run the tests with tox" });
 }
 
+const redoBox = issue => [
+  make("h2", {}, "Write it again"),
+  make("p", { className: "quiet" }, "Claude starts over from the project’s newest code and follows its rules. This fix stays until a new one is ready."),
+  make("label", {}, "What should be different, if anything", hintBox(issue)),
+  make("div", { className: "actions" }, button("Redo fix", () => attempt(async () => { await api.redoFix(issue.id, draft.text); draft = {}; }), "outline")),
+];
+
 function drawIssue() {
   const issue = issueById(issueId);
   if (!issue) return go("issues");
@@ -216,6 +223,7 @@ function drawIssue() {
     make("header", {}, make("div", {}, make("h1", { tabIndex: -1 }, ...coded(issue.title)), make("p", { className: "lead" }, tile(repo, "small"), place(issue))), label(issue)),
     live ? liveView(live) : make("p", { className: "say" }, status === "solving" ? "Starting" : fix?.problem ?? (status === "queued" ? issue.reason : REASONS[status]) ?? ""),
     fix?.output && keptOpen(`output ${id}`, "What the tests printed", make("pre", { tabIndex: 0 }, fix.output)),
+    issue.again && make("p", { className: "quiet" }, "The earlier fix is kept until a new one is ready. Pause brings it back."),
     ...parts,
     make("h2", {}, "Report"),
     make("div", { className: "sheet pad report" }, issue.body || "No description"),
@@ -260,14 +268,15 @@ function drawPage(fresh = false) {
   if (page === "issue") {
     if (issueById(issueId)?.status === "fixed") {
       go("review");
-      return cheer($("review").querySelector("h1"));
+      // A note means that something is left to look at, such as a new try that found nothing.
+      return issueById(issueId).fix.note ? undefined : cheer($("review").querySelector("h1"));
     }
     drawIssue();
   }
   if (page === "review") {
     const issue = issueById(issueId);
     if (issue?.status !== "fixed") return go(issue ? "issue" : "issues");
-    drawReview(issue, fresh, { go, openProject, keptOpen });
+    drawReview(issue, fresh, { go, openProject, keptOpen, redoBox });
   }
 }
 
