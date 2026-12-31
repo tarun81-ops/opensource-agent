@@ -10,6 +10,7 @@ import { Account } from "./account.js";
 import { about, Chats, named } from "./chat.js";
 import * as claude from "./claude.js";
 import { Copies } from "./copies.js";
+import { claimOf, duplicate, pullsOf } from "./claims.js";
 import { collect, easiestFirst } from "./finder.js";
 import { GitHub, isRepo, parseRepo } from "./github.js";
 import { checkKey, models } from "./openrouter.js";
@@ -87,6 +88,24 @@ const signedIn = async () => {
   return token && new GitHub({ token, signal: AbortSignal.timeout(120_000), fetch: net.fetch });
 };
 
+const ASKED_FOR = 10 * 60_000;
+/** Asks GitHub who else has a pull request for this issue, unless that was asked a moment ago. */
+async function lookForPulls(id, again, known) {
+  const { repo, number, asked } = findIssue(id);
+  if (!again && asked > Date.now() - ASKED_FOR) return;
+  const token = known ?? await githubToken();
+  const github = new GitHub({ token, signal: AbortSignal.timeout(60_000), fetch: net.fetch, wait: async () => {
+    throw new Error(`GitHub answers no more questions right now. Try again later${token ? "" : ", or sign in to GitHub, which allows many more"}.`);
+  } });
+  const [{ closed, pulls }, me] = await Promise.all([pullsOf(github, repo, number), token ? github.me() : undefined]);
+  store.updateIssue(id, { asked: Date.now(), gone: closed, pulls: pulls.map(pull => ({ ...pull, mine: pull.by === me?.login })) });
+  refresh();
+}
+function refuseDuplicate(id) {
+  const claim = claimOf(findIssue(id));
+  if (claim.taken) throw new Error(duplicate(claim));
+}
+
 /** What Claude Code needs to use OpenRouter, or nothing when it uses the person's own login. */
 function router() {
   const { use, key, model } = store.ai;
@@ -100,7 +119,7 @@ const MAX_HINT = 2000;
 const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint", "halt"];
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "", counts: store.counts[name] })),
-  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress), again: Boolean(issue.earlier) })),
+  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress), again: Boolean(issue.earlier), pulls: issue.pulls ?? [], asked: issue.asked, claim: claimOf(issue) })),
   checking: Boolean(pause), lives: [...fixes.values()].flatMap(({ trail }) => trail ? [trail.snapshot()] : []), message, failed, settings: store.settings, name: account.name,
   ai: { use: store.ai.use, model: store.ai.model, hasKey: Boolean(store.ai.key) },
 });
@@ -149,7 +168,7 @@ async function start(repos) {
       rate: (issues, rules) => claude.rate(issues, { rules, signal: control.signal, router: through, watch: event => spending.add(event) }),
     });
     pause = undefined;
-    const ready = store.issues.filter(issue => issue.status === "queued").length;
+    const ready = store.issues.filter(issue => issue.status === "queued" && !claimOf(issue).taken).length;
     const missed = Object.keys(store.notes).length;
     say(`${ready} ${ready === 1 ? "issue is" : "issues are"} ready to fix${missed ? `, ${missed} ${missed === 1 ? "repo" : "repos"} could not be checked` : ""}`, missed > 0);
   } catch (error) {
@@ -418,7 +437,13 @@ const actions = {
     findIssue(id);
     pauseFixes(id);
   },
-  fixIssue(id, hint = "", fresh = false) {
+  checkPulls: (id, again) => lookForPulls(id, again === true),
+  async fixIssue(id, hint = "", fresh = false, anyway = false) {
+    if (anyway !== true) {
+      // Without an answer from GitHub the fix may start, because the question comes again before anything is sent.
+      await lookForPulls(id).catch(() => {});
+      refuseDuplicate(id);
+    }
     const issue = findIssue(id);
     if (!["queued", "stuck"].includes(issue.status)) throw new Error("This issue is not ready to fix");
     const told = checkHint(hint);
@@ -472,7 +497,7 @@ const actions = {
     const github = await signedIn();
     return github ? listPulls(github) : null;
   },
-  sendFix(id, title, text) {
+  sendFix(id, title, text, anyway) {
     if (sending) throw new Error("A pull request is already being sent");
     sending = (async () => {
       const { repo, number, fix, status } = findIssue(id);
@@ -481,6 +506,10 @@ const actions = {
       const checked = checkText(title, text);
       const github = await signedIn();
       if (!github) throw new Error("Sign in to GitHub first. The Pull requests page says how.");
+      if (anyway !== true) {
+        await lookForPulls(id, true, github.token);
+        refuseDuplicate(id);
+      }
       const pull = await sendPull({ github, copies, repo, number, fix, ...checked, log: text => say(`${repo} #${number}: ${text}`) });
       store.updateIssue(id, { fix: { ...fix, ...checked, pull } });
       say(`Pull request #${pull.number} is open in ${repo}`);
