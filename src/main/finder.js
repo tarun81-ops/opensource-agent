@@ -1,3 +1,4 @@
+import { openPulls } from "./claims.js";
 import { important } from "./rules.js";
 
 const GUIDES = ["CONTRIBUTING.md", "contributing.md", "CONTRIBUTING.rst", "CONTRIBUTING", ".github/CONTRIBUTING.md", ".github/contributing.md", "docs/CONTRIBUTING.md", "docs/contributing.md", "docs/contributing.rst"];
@@ -23,6 +24,8 @@ const ERROR_TEXT = /(Error|Exception)\b|Traceback|\bpanic(ked)?\b|Segmentation f
 const CLAIM = /(i['’]?ll|i will|can i|i['’]d like to|i would like to|let me|may i|i want to) (\w+ ){0,3}(take|work|fix|pick|handle|tackle)|working on (this|it|a fix)|assign (this |it )?(to )?me|\/assign|\/claim/i;
 
 const READ_LIMIT = 20_000;
+/** Pages of 100 issues that already have a pull request. More of them would only slow the check down. */
+const TAKEN_PAGES = 3;
 
 export const isClaim = comment => CLAIM.test(comment.slice(0, READ_LIMIT));
 
@@ -64,13 +67,6 @@ export function score(issue, needsServices = false) {
   return points.reduce((sum, [applies, value]) => sum + (applies ? value : 0), 0);
 }
 
-export function mentionedIssues(pulls, repo) {
-  const name = repo.replace(/[.]/g, "\\.");
-  const pattern = new RegExp(`(?<![\\w/-])#(\\d+)\\b|(?<![\\w-])${name}(?:#|/issues/)(\\d+)\\b`, "gi");
-  const text = pulls.map(pull => `${pull.title}\n${pull.body ?? ""}`).join("\n");
-  return new Set([...text.matchAll(pattern)].map(match => Number(match[1] ?? match[2])));
-}
-
 const visible = text => text.replace(/<!--[^]*?-->/g, "").trim();
 /** Some bots put only a hidden comment in the title. */
 const titleOf = ({ title, body, number }) => visible(title) || visible((body ?? "").slice(0, READ_LIMIT)).split(/\r?\n/)[0].slice(0, 120) || `Issue ${number}`;
@@ -79,24 +75,30 @@ export async function collect(github, repo) {
   const { rules, ...project } = await readProject(github, repo);
   const all = `repo:${repo} is:issue is:open`, untaken = `${all} no:assignee -linked:pr`;
   const open = await github.count(all);
-  const issues = (await github.searchAll(untaken)).map(issue => ({ ...issue, title: titleOf(issue) }));
+  const issues = await github.searchAll(untaken);
   // GitHub search stops at 1,000 results, so a missing issue proves nothing beyond that.
   const complete = issues.length < 1000;
   const free = complete ? issues.length : await github.count(untaken);
-  const taken = mentionedIssues(await github.searchAll(`repo:${repo} is:pr is:open`), repo);
-  const mentioned = issues.filter(issue => taken.has(issue.number)).length;
-  const sorted = issues.flatMap(issue => {
+  const linked = open > free ? await github.searchAll(`${all} linked:pr`, TAKEN_PAGES) : [];
+  const pulls = await github.searchAll(`repo:${repo} is:pr is:open`);
+  const known = openPulls([...issues, ...linked], pulls, repo);
+  const mentioned = issues.filter(issue => known.has(issue.number)).length;
+  const everything = new Map([...linked.map(issue => ({ ...issue, linked: true })), ...issues].map(issue => [issue.number, issue]));
+  const sorted = [...everything.values()].map(issue => ({ ...issue, title: titleOf(issue) })).flatMap(issue => {
     const kind = group(issue);
-    if (!kind || taken.has(issue.number)) return [];
+    if (!kind) return [];
     return [{
       id: `${repo}#${issue.number}`, repo, number: issue.number, title: issue.title, body: issue.body ?? "", comments: issue.comments, labels: issue.labels.map(label => label.name).slice(0, 15),
+      pulls: known.get(issue.number) ?? [], linked: issue.linked,
       score: score(issue, project.needsServices),
       ...project,
       status: project.aiBanned ? "by_hand" : kind === "discuss" ? "discuss" : "unrated",
     }];
   });
-  const counts = { open, taken: Math.max(0, open - free) + mentioned, left: issues.length - mentioned - sorted.length, unread: free - issues.length };
-  return { issues: sorted, complete, counts, rules };
+  const listed = sorted.filter(issue => !issue.linked && !issue.pulls.length).length;
+  const counts = { open, taken: Math.max(0, open - free) + mentioned, left: issues.length - mentioned - listed, unread: free - issues.length };
+  // Of more than that, GitHub search does not give all.
+  return { issues: sorted, complete, counts, rules, open: pulls.length < 1000 ? pulls.map(({ number }) => number) : undefined };
 }
 
 export function statusAfterRating({ ai_rule, ready }) {

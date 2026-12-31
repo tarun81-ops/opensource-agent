@@ -1,3 +1,4 @@
+import { claimOf } from "./claims.js";
 import { chat } from "./claude.js";
 
 const MAX_MESSAGES = 200;
@@ -9,7 +10,11 @@ const STATUS = {
   queued: "ready to fix", solving: "a fix is being written now", waiting: "waits for its turn", fixed: "a fix is ready", stuck: "the last try gave no fix", unrated: "not rated yet",
   discuss: "needs discussion first", by_hand: "the project does not accept AI-written code", check_ai_rule: "the project's rule about AI is unclear", skipped: "set aside by the person",
 };
-const statusOf = ({ status, fix }) => fix?.pull ? `pull request #${fix.pull.number} is open` : STATUS[status] ?? status;
+const statusOf = issue => {
+  const { status, fix } = issue, { taken, pull } = claimOf(issue), own = STATUS[status] ?? status;
+  if (fix?.pull) return `pull request #${fix.pull.number} is open`;
+  return taken ? `${own}, but someone else already has ${pull ? `pull request #${pull.number}, ${pull.state}` : "a pull request"} for it` : own;
+};
 
 /** What the app knows about one project, for a question about it. Nothing from another project is in it. */
 export function about({ repo, issues, live, view }) {

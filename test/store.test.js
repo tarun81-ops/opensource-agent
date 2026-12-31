@@ -104,6 +104,15 @@ test("each project's rules go along with its issues", async () => {
   assert.deepEqual(seen, [{ "a/b": "Use tabs." }]);
 });
 
+test("no tokens are spent on rating an issue that someone else has done", async () => {
+  const store = withRepo(), seen = [];
+  const pulls = [{ number: 9, state: "open", solves: true }];
+  await run(store, { collect: async () => ({ issues: [{ ...found(1), pulls }, found(2)], complete: true, open: [9] }), rate: async batch => { seen.push(...batch.map(({ number }) => number)); return []; } });
+  assert.deepEqual(seen, [2]);
+  store.syncIssues("a/b", [found(1), found(2)], true, undefined, []);
+  assert.deepEqual(store.issues.map(issue => issue.pulls), [[], []]);
+});
+
 test("a repo removed while it is being checked does not come back", async () => {
   const store = withRepo();
   await run(store, { collect: async () => { store.removeRepo("a/b"); return { issues: [found(1)], complete: true }; } });

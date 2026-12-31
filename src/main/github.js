@@ -97,9 +97,21 @@ export class GitHub {
     }
   }
 
-  async searchAll(query) {
+  /** What happened in an issue, with the pull requests that name it. */
+  async timeline(repo, number) {
+    const events = [];
+    for (let page = 1; page <= 5; page++) {
+      const found = await this.#api(`repos/${repo}/issues/${number}/timeline?per_page=100&page=${page}`);
+      if (!Array.isArray(found)) break;
+      events.push(...found);
+      if (found.length < 100) break;
+    }
+    return events;
+  }
+
+  async searchAll(query, pages = 10) {
     const items = [];
-    for (let page = 1; page <= 10; page++) {
+    for (let page = 1; page <= pages; page++) {
       const result = await this.search(query, page);
       items.push(...result.items);
       if (result.items.length < 100) break;

@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collect, easiestFirst, group, isClaim, mentionedIssues, readProject, score, statusAfterRating } from "../src/main/finder.js";
+import { collect, easiestFirst, group, isClaim, readProject, score, statusAfterRating } from "../src/main/finder.js";
 
 const BODY = "Steps to reproduce: run `parse('')` in src/parser.py. Expected an empty list, got a TypeError instead of it.";
 const issue = (extra = {}) => ({
   number: 1, title: "Parser crashes on empty input", body: BODY, comments: 0, author_association: "NONE",
   labels: [], ...extra, ...(extra.labels ? { labels: extra.labels.map(name => ({ name })) } : {}),
 });
-const fakeGitHub = ({ issues = [], pulls = [], files = {}, open, free }) => ({
-  searchAll: async query => query.includes("is:pr") ? pulls : issues,
+const fakeGitHub = ({ issues = [], linked = [], pulls = [], files = {}, open, free }) => ({
+  searchAll: async query => query.includes("is:pr") ? pulls : query.includes(" linked:pr") ? linked : issues,
   count: async query => query.includes("no:assignee") ? free ?? issues.length : open ?? issues.length,
   file: async (repo, path) => files[path] ?? null,
 });
@@ -55,24 +55,21 @@ test("AI bans are recognised and disclosure rules are not mistaken for one", asy
   assert.deepEqual((await check("Run the tests. Do not submit untested code.")).aiQuotes, []);
 });
 
-test("only this project's issue numbers count as taken", () => {
-  const pulls = [{ title: "Fix #3", body: "Fixes a/b#4, https://github.com/a/b/issues/5, other/repo#6 and https://github.com/other/repo/issues/7" }];
-  assert.deepEqual([...mentionedIssues(pulls, "a/b")].sort(), [3, 4, 5]);
-});
-
 test("the guide and the labels are there when an issue is rated", async () => {
   const { issues, rules } = await collect(fakeGitHub({ issues: [issue({ labels: ["accepted"] })], files: { "contributing.md": "Features need an accepted issue." } }), "a/b");
   assert.equal(rules, "Features need an accepted issue.");
   assert.deepEqual([issues[0].labels, issues[0].guide], [["accepted"], "contributing.md"]);
 });
 
-test("collecting sorts issues and leaves out taken ones", async () => {
+test("collecting sorts issues and marks the taken ones", async () => {
   const github = fakeGitHub({
     issues: [issue({ number: 1 }), issue({ number: 2 }), issue({ number: 4, labels: ["question"] })],
-    pulls: [{ title: "x", body: "Fixes #2" }],
+    linked: [issue({ number: 3 })], open: 4,
+    pulls: [{ number: 9, title: "x", body: "Fixes #2" }],
   });
-  const { issues, complete } = await collect(github, "a/b");
-  assert.deepEqual(issues.map(item => [item.number, item.status]), [[1, "unrated"], [4, "discuss"]]);
+  const { issues, complete, open } = await collect(github, "a/b");
+  assert.deepEqual(issues.map(item => [item.number, item.status, item.pulls.length, Boolean(item.linked)]), [[3, "unrated", 0, true], [1, "unrated", 0, false], [2, "unrated", 1, false], [4, "discuss", 0, false]]);
+  assert.deepEqual(open, [9]);
   assert.equal(complete, true);
 });
 

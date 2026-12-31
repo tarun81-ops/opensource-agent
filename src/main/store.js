@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { joined } from "./claims.js";
 import { open, replaceFile, seal } from "./crypto.js";
 import { record } from "./usage.js";
 
@@ -139,7 +140,7 @@ export class Store {
   }
 
   /** Brings a repo's issues up to date, keeping ratings and skips where nothing changed. */
-  syncIssues(repo, found, complete = true, counts) {
+  syncIssues(repo, found, complete = true, counts, open) {
     if (counts) this.counts[repo] = counts;
     const fresh = new Map(found.map(issue => [issue.id, issue]));
     const merged = [];
@@ -151,11 +152,12 @@ export class Store {
         else if (old.fix || unfinished(old)) merged.push({ ...old, gone: true });
         continue;
       }
+      const claim = joined(old, now, open);
       const same = old.title === now.title && old.body === now.body && String(old.aiQuotes) === String(now.aiQuotes);
-      if (old.status === "skipped") merged.push({ ...old, ...now, status: "skipped", before: old.fix ? old.before : now.status });
-      else if (old.fix?.commit || unfinished(old)) merged.push({ ...old, gone: false });
-      else if (old.ease && same && now.status === "unrated") merged.push({ ...old, ...now, status: old.status, gone: false });
-      else merged.push(now);
+      if (old.status === "skipped") merged.push({ ...old, ...now, status: "skipped", before: old.fix ? old.before : now.status, ...claim });
+      else if (old.fix?.commit || unfinished(old)) merged.push({ ...old, gone: false, ...claim });
+      else if (old.ease && same && now.status === "unrated") merged.push({ ...old, ...now, status: old.status, gone: false, ...claim });
+      else merged.push({ ...now, ...claim });
     }
     this.issues = [...merged, ...fresh.values()];
     this.#save();
