@@ -33,6 +33,7 @@ await check(async () => {
   await shot("17-needs-you");
   await page.getByRole("button", { name: "Review fix" }).click();
   await page.locator(".part").first().waitFor();
+  await page.locator(".facts li", { hasText: "Project rules read" }).getByText("pull_request_template.md").waitFor();
   assert.equal(await page.locator(".part").count(), 2);
   await page.getByRole("heading", { name: "Pull request description" }).waitFor();
   await page.locator("#review").getByText("Fixes the issue. AI (Claude Code) was used.").waitFor();

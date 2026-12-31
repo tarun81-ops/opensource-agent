@@ -219,7 +219,7 @@ function drawIssue() {
     ...parts,
     make("h2", {}, "Report"),
     make("div", { className: "sheet pad report" }, issue.body || "No description"),
-    issue.guide && make("p", { className: "quiet" }, `The project’s rules for contributors are in ${issue.guide}.`),
+    issue.guide && make("p", { className: "quiet" }, `The project’s rules for contributors are in ${issue.guide}. Claude reads them before it writes a fix.`),
     make("div", { className: "actions" }, button("View on GitHub", () => attempt(() => api.viewIssue(id))),
       button("Ask Claude", () => askAbout(repo)),
       button("Open project", () => openProject(repo)),

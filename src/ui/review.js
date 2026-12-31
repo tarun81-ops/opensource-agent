@@ -69,7 +69,7 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen }) {
       button("Copy description", event => attempt(() => copy(event.currentTarget, `${fix.title}\n\n${fix.text}`)), "outline", { key: "copy" })),
     fix.notes && make("h2", {}, "Notes for you"),
     fix.notes && make("div", { className: "sheet pad" }, make("p", { className: "report" }, fix.notes), make("p", { className: "quiet" }, "Only you see these. Use them to understand the change and to answer the maintainers.")),
-    make("ul", { className: "facts" }, fact("Tests passed", "The project’s own tests, with no internet"), fact("Second check passed", fix.by ? `${fix.by} read the change again, without its own notes` : "Another model read the change"), fact("AI use is stated", "It is in the pull request text")),
+    make("ul", { className: "facts" }, fact("Tests passed", "The project’s own tests, with no internet"), fact("Second check passed", fix.by ? `${fix.by} read the change again, without its own notes` : "Another model read the change"), fix.rules?.length > 0 && fact("Project rules read", new Intl.ListFormat("en").format(fix.rules)), fact("AI use is stated", "It is in the pull request text")),
     fix.trail && keptOpen(`trail ${id}`, "How it went", ...pastView(fix.trail)),
     make("div", { className: "actions" }, ...actions),
     make("p", { className: "quiet" }, fix.pull ? "The pull request is open. Replies from the maintainers show on the Pull requests page." : fix.approved ? "The fix is kept on this computer. You can read and change the text before anything is sent to GitHub."

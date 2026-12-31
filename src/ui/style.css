@@ -322,7 +322,7 @@ pre { margin: 0; max-height: 320px; overflow: auto; font: 13px/1.6 var(--mono); 
 .lines .sign { flex: none; width: 18px; color: var(--quiet); }
 code { font: inherit; white-space: pre; tab-size: 4; padding-right: 18px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 26px 0; }
-.facts li { position: relative; padding-left: 28px; display: flex; flex-direction: column; }
+.facts li { position: relative; min-width: 0; overflow-wrap: anywhere; padding-left: 28px; display: flex; flex-direction: column; }
 .facts li::before { content: "✓" / ""; position: absolute; left: 0; color: var(--good); font-weight: 600; }
 
 #workspace { flex: 1 0 0; min-height: 0; display: grid; grid-template: 64px minmax(0, 1fr) / min(var(--sideSize), 50%) minmax(0, 1fr); background: var(--sheet); }
