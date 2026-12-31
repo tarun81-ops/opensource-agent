@@ -42,9 +42,10 @@ test("the fix and the last check are told to follow the project's rules", async 
 });
 
 test("only valid ratings for the asked issues are kept", async () => {
-  const bad = [{ ...verdict, id: "evil/x#1" }, { ...verdict, ease: 99 }, { ...verdict, ai_rule: "sure" }, null];
+  const bad = [{ ...verdict, id: "evil/x#1" }, { ...verdict, ease: 99 }, { ...verdict, wanted: 0 }, { ...verdict, ai_rule: "sure" }, null];
   assert.deepEqual(await rate(issues, { run: answer(bad) }), []);
   assert.deepEqual(await rate(issues, { run: answer([verdict]) }), [verdict]);
+  assert.deepEqual(await rate(issues, { run: answer([{ ...verdict, wanted: 8 }]) }), [{ ...verdict, wanted: 8 }]);
 });
 
 test("being signed out and being missing are explained", async () => {

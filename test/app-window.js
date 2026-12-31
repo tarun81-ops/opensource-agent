@@ -55,7 +55,7 @@ let input = ""; process.stdin.on("data", part => input += part).on("end", () => 
     if (process.argv.includes("--resume")) writeFileSync("src/click/exceptions.py", readFileSync("src/click/exceptions.py", "utf8") + "\\nEXTRA = True\\n");
     return answer({ solved: true, cause: "A missing value", summary: "Adds the missing value." });
   }
-  const issues = JSON.parse(input).issues.map((item, index) => ({ id: item.id, ease: 10 - index % 10, ready: true, ai_rule: "none", reason: "A small, clear change." }));
+  const issues = JSON.parse(input).issues.map((item, index) => ({ id: item.id, ease: 10 - index % 10, wanted: 10 - index % 7, ready: true, ai_rule: "none", reason: "A small, clear change." }));
   console.log(JSON.stringify(${signedIn} ? { type: "result", is_error: false, structured_output: { issues }, usage, total_cost_usd: 0.004 } : { is_error: true, result: "Not logged in" }));
 });`);
   chmodSync(join(bin, "claude"), 0o755);

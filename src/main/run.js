@@ -25,7 +25,7 @@ export async function checkRepos({ store, repos = [...store.repos], collect, rat
     log(`Claude is rating issues ${start + 1} to ${start + part.length} of ${waiting.length}`);
     for (const rating of await rate(part, known)) {
       if (store.issues.find(issue => issue.id === rating.id)?.status !== "unrated") continue;
-      store.updateIssue(rating.id, { ease: rating.ease, reason: rating.reason, status: statusAfterRating(rating) });
+      store.updateIssue(rating.id, { ease: rating.ease, wanted: rating.wanted, reason: rating.reason, status: statusAfterRating(rating) });
     }
   }
 }

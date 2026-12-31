@@ -18,11 +18,12 @@ const SCHEMA = {
         properties: {
           id: { type: "string" },
           ease: { type: "integer", minimum: 1, maximum: 10 },
+          wanted: { type: "integer", minimum: 1, maximum: 10 },
           ready: { type: "boolean" },
           ai_rule: { type: "string", enum: AI_RULES },
           reason: { type: "string" },
         },
-        required: ["id", "ease", "ready", "ai_rule", "reason"],
+        required: ["id", "ease", "wanted", "ready", "ai_rule", "reason"],
       },
     },
   },
@@ -32,6 +33,7 @@ const PROMPT = [
   "You rate how easily a coding agent could solve each GitHub issue with a tested change.",
   "Ease 10 is a clear one-file fix; 5 needs several files or some investigation; 1 is vague, very large, or needs outside services.",
   "Harder issues are still worked on, only later.",
+  "wanted, from 1 to 10, is how surely the maintainers would merge a good change for it: 10 is a plain defect in what the project already promises, 5 is a sensible small addition, 1 is a personal wish, a matter of taste or a new direction for the project.",
   "ready is false when the maintainers must first decide something or the reporter must first explain more; being hard does not make an issue unready.",
   "projects holds what each project asks of contributors. ready is also false when contribution_rules want an issue of this kind to be accepted, labelled or assigned by a maintainer first, and its labels and text do not show that this happened.",
   "ai_rule describes what text_about_ai says about AI-assisted pull requests: none if it says nothing about contributors using AI, allowed (including with disclosure), banned, or unclear.",
@@ -117,8 +119,9 @@ async function ask({ model, prompt, schema, input, extra = NO_TOOLS, run = runCl
   return reply.structured_output;
 }
 
+const isGrade = value => Number.isInteger(value) && value >= 1 && value <= 10;
 const isRating = (rating, ids) =>
-  rating && ids.has(rating.id) && Number.isInteger(rating.ease) && rating.ease >= 1 && rating.ease <= 10 &&
+  rating && ids.has(rating.id) && isGrade(rating.ease) && (rating.wanted === undefined || isGrade(rating.wanted)) &&
   typeof rating.ready === "boolean" && AI_RULES.includes(rating.ai_rule) && typeof rating.reason === "string";
 
 export async function rate(issues, { model = "haiku", rules = {}, ...options } = {}) {
