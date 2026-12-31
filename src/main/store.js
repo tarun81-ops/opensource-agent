@@ -5,8 +5,22 @@ import { record } from "./usage.js";
 
 const SETTINGS = { lockAfter: [10, 30, 60], lockOnSleep: [true, false], setupLimit: [5, 10, 20, 50], atOnce: [1, 2, 3, 4, 6] };
 const unfinished = issue => issue.status === "solving" || issue.status === "waiting";
-/** Stopped work can start again. A finished fix stays, even when checking only some of its parts was stopped. */
-export const stopped = ({ keep, ...issue }) => unfinished(issue) ? { ...issue, status: issue.fix?.commit ? "fixed" : "queued" } : issue;
+/** Stopped work can start again. A finished fix stays, even when checking only some of its parts or writing it again was stopped. */
+export const stopped = ({ keep, earlier, ...issue }) => {
+  if (!unfinished(issue)) return issue;
+  if (!earlier) return { ...issue, status: issue.fix?.commit ? "fixed" : "queued" };
+  const { progress, ...rest } = issue;
+  return { ...rest, status: "fixed", fix: earlier };
+};
+
+/** What finished work changes in its issue. When a fix was written again without success, the earlier one stays. */
+export function finished({ earlier }, { status, fix, ...result }) {
+  const failed = earlier && status !== "fixed";
+  return {
+    ...result, status: failed ? "fixed" : status, progress: undefined, cuts: undefined, earlier: undefined,
+    fix: failed ? { ...earlier, note: `Writing it again gave no new fix, so this is still the earlier one. ${fix.problem}` } : fix,
+  };
+}
 
 const MAX_CUTS = 3;
 /**

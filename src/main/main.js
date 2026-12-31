@@ -17,8 +17,8 @@ import { findProgram } from "./programs.js";
 import { checkText, listPulls, sendPull } from "./pulls.js";
 import { checkRepos } from "./run.js";
 import { Sandbox } from "./sandbox.js";
-import { recheck, solve } from "./solver.js";
-import { stopped, Store } from "./store.js";
+import { branchOf, recheck, solve } from "./solver.js";
+import { finished, stopped, Store } from "./store.js";
 import { Terminals } from "./terminals.js";
 import { readEvent, Spending, Trail } from "./trail.js";
 import { monthStart, summary } from "./usage.js";
@@ -100,7 +100,7 @@ const MAX_HINT = 2000;
 const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint", "halt"];
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "", counts: store.counts[name] })),
-  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress) })),
+  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress), again: Boolean(issue.earlier) })),
   checking: Boolean(pause), lives: [...fixes.values()].flatMap(({ trail }) => trail ? [trail.snapshot()] : []), message, failed, settings: store.settings, name: account.name,
   ai: { use: store.ai.use, model: store.ai.model, hasKey: Boolean(store.ai.key) },
 });
@@ -172,7 +172,11 @@ async function untilReady(signal) {
   signal.throwIfAborted();
 }
 
-const release = (item, more) => store.updateIssue(item.id, { keep: undefined, ...stopped(item), ...more });
+const checkHint = hint => {
+  if (typeof hint !== "string" || hint.length > MAX_HINT) throw new Error(`Keep the hint under ${MAX_HINT} characters`);
+  return hint.trim() || undefined;
+};
+const release = (item, more) => store.updateIssue(item.id, { keep: undefined, earlier: undefined, progress: undefined, ...stopped(item), ...more });
 const waiting = () => store.issues.filter(item => item.status === "waiting" && !fixes.has(item.id));
 
 /** Every fix would meet the same problem, so those that wait do not start either. */
@@ -241,19 +245,22 @@ async function write(issue, fix) {
     trail.step(stage, text);
     say(`${name}: ${text}`);
   };
+  const goBack = () => issue.earlier && copies.goTo(repo, branchOf(issue), issue.earlier.commit).catch(() => {});
   try {
     store.updateIssue(id, { status: "solving" });
     const result = await (keep ? recheck : solve)({ issue, copies, sandbox, claude: helper, plans: store.plans, signal, log: tellStep, print, remember: progress => store.updateIssue(id, { progress }), ...(through && { room: SMALL_ROOM }) });
     const kept = trail.end();
     fix.trail = undefined;
     log(kept, result.status);
-    store.updateIssue(id, { ...result, progress: undefined, cuts: undefined, fix: { ...result.fix, trail: kept, by: through?.model } });
+    if (result.status !== "fixed") await goBack();
+    store.updateIssue(id, finished(issue, { ...result, fix: { ...result.fix, trail: kept, by: through?.model } }));
     say(result.status === "fixed" ? `${name}: a fix is ready to read` : `${name}: no fix this time`);
   } catch (error) {
     log(trail.end(), "stopped");
     fix.trail = undefined;
     // Closing the app is not a pause: the work continues when the app is opened again.
     if (leaving) return;
+    await goBack();
     release(issue, signal.aborted ? {} : { halt: error.message });
     if (signal.aborted) say(`${name}: paused`);
     else halt(error);
@@ -414,11 +421,19 @@ const actions = {
   fixIssue(id, hint = "", fresh = false) {
     const issue = findIssue(id);
     if (!["queued", "stuck"].includes(issue.status)) throw new Error("This issue is not ready to fix");
-    if (typeof hint !== "string" || hint.length > MAX_HINT) throw new Error(`Keep the hint under ${MAX_HINT} characters`);
+    const told = checkHint(hint);
     if (store.issues.some(item => item.repo === issue.repo && item.id !== id && !item.fix?.pull && ["solving", "waiting", "fixed"].includes(item.status))) {
       throw new Error("Finish the other fix for this project first. The app keeps to one at a time per project.");
     }
-    store.updateIssue(id, { status: "waiting", fix: undefined, halt: undefined, retry: issue.status === "stuck", ...(fresh && { progress: undefined }), hint: hint.trim() || undefined });
+    store.updateIssue(id, { status: "waiting", fix: undefined, halt: undefined, retry: issue.status === "stuck", ...(fresh && { progress: undefined }), hint: told });
+    refresh();
+    work();
+  },
+  redoFix(id, hint = "") {
+    const { status, fix } = findIssue(id);
+    if (status !== "fixed" || !fix?.commit) throw new Error("There is no fix for this issue");
+    if (fix.pull) throw new Error("This fix is already in a pull request");
+    store.updateIssue(id, { status: "waiting", earlier: fix, fix: undefined, halt: undefined, progress: undefined, retry: false, hint: checkHint(hint) });
     refresh();
     work();
   },

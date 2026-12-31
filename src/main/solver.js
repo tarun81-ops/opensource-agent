@@ -76,7 +76,7 @@ const unproven = (tracked, files, part) => {
   return others.length ? `Only the tests of ${part} ran. This fix also changes ${others.join(", ")}, so check that by hand.` : undefined;
 };
 
-const branchOf = issue => `fix/issue-${issue.number}`;
+export const branchOf = issue => `fix/issue-${issue.number}`;
 
 /**
  * One agent understands and fixes the issue. It ends as fixed, or as stuck with the reason.
@@ -265,7 +265,7 @@ export async function recheck({ issue, copies, sandbox, claude, plans, log, sign
     const saved = await copies.keep(repo, review.title || issue.title);
     const all = (await copies.parts(repo, fix)).length;
     done = true;
-    return { status: "fixed", keep: undefined, fix: { ...fix, ...saved, files: change.files, title: review.title, text: review.text, notes: review.notes, note: unproven(await copies.tracked(repo), change.files, fix.part), rejected: (fix.rejected ?? 0) + all - keep.length } };
+    return { status: "fixed", keep: undefined, fix: { ...fix, ...saved, rules: rules.files, files: change.files, title: review.title, text: review.text, notes: review.notes, note: unproven(await copies.tracked(repo), change.files, fix.part), rejected: (fix.rejected ?? 0) + all - keep.length } };
   } catch (error) {
     signal?.throwIfAborted();
     if (error.stop) throw error;

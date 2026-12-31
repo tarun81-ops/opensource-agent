@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store } from "../src/main/store.js";
+import { finished, stopped, Store } from "../src/main/store.js";
 import { checkRepos } from "../src/main/run.js";
 
 const KEY = Buffer.alloc(32, 7);
@@ -179,6 +179,31 @@ test("checking the kept parts goes on after it was cut off", () => {
   store.updateIssue("a/b#1", { status: "waiting", keep: [0], fix: { commit: "c", files: [] } });
   const [issue] = new Store(dir, KEY).issues;
   assert.deepEqual([issue.status, issue.keep], ["waiting", [0]]);
+});
+
+const fixOf = commit => ({ commit, files: [], approved: true });
+
+test("a fix that is written again comes back when the new try is stopped or finds nothing", () => {
+  const issue = { id: "a/b#1", status: "solving", earlier: fixOf("old"), progress: { session: "s" } };
+  assert.deepEqual(stopped(issue), { id: "a/b#1", status: "fixed", fix: fixOf("old") });
+  const { status, fix, earlier } = finished(issue, { status: "stuck", fix: { problem: "The tests fail.", output: "x" } });
+  assert.deepEqual([status, fix.commit, fix.approved, fix.output, earlier], ["fixed", "old", true, undefined, undefined]);
+  assert.match(fix.note, /earlier one[^]*The tests fail\./);
+});
+
+test("a new fix takes the place of the earlier one and needs a new approval", () => {
+  const done = finished({ status: "solving", earlier: fixOf("old") }, { status: "fixed", fix: { commit: "new", files: [] } });
+  assert.deepEqual([done.fix, done.earlier, done.progress], [{ commit: "new", files: [] }, undefined, undefined]);
+});
+
+test("writing a fix again goes on after it was cut off, with the earlier fix kept", () => {
+  const dir = folder(), store = new Store(dir, KEY);
+  store.addRepo("a/b");
+  store.syncIssues("a/b", [found(1)]);
+  store.updateIssue("a/b#1", { status: "solving", fix: undefined, earlier: fixOf("old") });
+  store.syncIssues("a/b", []);
+  const [issue] = new Store(dir, KEY).issues;
+  assert.deepEqual([issue.status, issue.earlier.commit], ["waiting", "old"]);
 });
 
 test("work that is cut off again and again is left to the person, with its progress", () => {
