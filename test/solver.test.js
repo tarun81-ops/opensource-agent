@@ -307,6 +307,29 @@ test("each issue starts from a clean copy, and earlier fixes are kept", async ()
   assert.match((await first.copies.version("a/b", fix, "new.txt")).text, /x/);
 });
 
+test("a deleted fix is gone from the copy, and the next issue starts clean", async () => {
+  const { run, copies } = setup({ onSolve: repair });
+  const { fix } = await run();
+  const folder = copies.folder("a/b");
+  writeFileSync(join(folder, "left.txt"), "x");
+  await copies.forget("a/b", "fix/issue-7", fix.base);
+  assert.equal(git(folder, "branch", "--list", "fix/*").toString().trim(), "");
+  assert.match(readFileSync(join(folder, "calc.py"), "utf8"), /a - b/);
+  assert.ok(!existsSync(join(folder, "left.txt")));
+  await copies.start("a/b", "fix/issue-8");
+  assert.equal(await copies.head("a/b"), fix.base);
+});
+
+test("deleting a fix leaves the one that came after it alone", async () => {
+  const { run, copies } = setup({ onSolve: repair });
+  const { fix } = await run();
+  const folder = await copies.start("a/b", "fix/issue-8");
+  writeFileSync(join(folder, "calc.py"), "unfinished");
+  await copies.forget("a/b", "fix/issue-7", fix.base);
+  assert.equal(readFileSync(join(folder, "calc.py"), "utf8"), "unfinished");
+  assert.ok(await copies.unfinished("a/b", "fix/issue-8", fix.base));
+});
+
 test("project files that point outside are not sent to Claude", async () => {
   const secret = join(mkdtempSync(join(tmpdir(), "secret-")), "key");
   writeFileSync(secret, "TOPSECRET");

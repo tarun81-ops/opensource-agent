@@ -163,6 +163,16 @@ export class Copies extends Workspace {
     await git(this.folder(repo), "clean", "-ffdxq");
   }
 
+  /** Deletes a fix. The code goes back to what it was before, unless the copy is already used for another issue. */
+  async forget(repo, branch, base) {
+    const folder = this.folder(repo);
+    if ((await git(folder, "symbolic-ref", "--quiet", "HEAD").catch(() => "")).trim() === `refs/heads/${branch}`) {
+      await git(folder, "checkout", "--quiet", "--force", "--detach", base);
+      await git(folder, "clean", "-ffdxq");
+    }
+    await git(folder, "branch", "--quiet", "-D", branch);
+  }
+
   async applyParts(repo, fix, keep) {
     const chosen = (await this.#patch(repo, fix)).filter((_, id) => keep.includes(id));
     const patch = chosen.map(({ heading, raw }, index) => (chosen[index - 1]?.heading === heading ? "" : heading) + raw).join("");
