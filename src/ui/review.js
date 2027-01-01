@@ -31,7 +31,7 @@ function partBox(part, redo) {
 
 const fact = (title, text) => make("li", {}, make("strong", {}, title), make("span", { className: "quiet" }, text));
 
-export function drawReview(issue, fresh, { go, openProject, keptOpen, redoBox }) {
+export function drawReview(issue, fresh, { go, openProject, keptOpen, redoBox, deleteFix }) {
   const { id, repo, fix, gone } = issue;
   if (commit !== fix.commit || fresh) {
     if (commit !== fix.commit) { rejected.clear(); decided.clear(); parts = null; }
@@ -43,11 +43,12 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen, redoBox })
       if (!$("review").hidden) redo();
     });
   }
-  const redo = () => drawReview(issue, false, { go, openProject, keptOpen, redoBox });
+  const redo = () => drawReview(issue, false, { go, openProject, keptOpen, redoBox, deleteFix });
   const keep = parts?.filter(part => !rejected.has(part.id)).map(part => part.id) ?? [];
   const aside = button("Set aside", () => attempt(() => api.setSkipped(id, true)), "plain", { title: "Frees this project for its next fix. You can bring it back later." });
+  const remove = button("Delete fix", () => deleteFix(issue), "plain", { title: "Deletes this fix and frees the project for another issue." });
   const actions = fix.pull ? [button(`View pull request #${fix.pull.number}`, () => attempt(() => api.viewPull(repo, fix.pull.number)), "primary"), button("Open project", () => openProject(repo))]
-    : fix.approved ? [button("Write the pull request", () => go("send", id), "primary"), button("Open project", () => openProject(repo)), aside]
+    : fix.approved ? [button("Write the pull request", () => go("send", id), "primary"), button("Open project", () => openProject(repo)), aside, remove]
     : [
       button(rejected.size ? "Test the parts I kept" : "Approve fix", () => attempt(async () => {
         const whole = !rejected.size;
@@ -55,7 +56,8 @@ export function drawReview(issue, fresh, { go, openProject, keptOpen, redoBox })
         if (whole) cheer($("review").querySelector(".primary"));
       }), "primary", { key: "approve", disabled: !keep.length }),
       button("Open project", () => openProject(repo)),
-      button("Discard fix", () => { if (confirm("Discard this fix? The issue goes back to the list.")) attempt(() => api.discardFix(id)); }, "plain"),
+      aside,
+      remove,
     ];
   redraw($("review"),
     button("Back to home", () => go("home"), "back"),

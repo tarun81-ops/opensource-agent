@@ -487,7 +487,7 @@ const actions = {
     const all = await copies.parts(repo, fix);
     const chosen = all.filter(part => Array.isArray(keep) && keep.includes(part.id)).map(part => part.id);
     if (findIssue(id).status !== "fixed") throw new Error("This fix is already being checked");
-    if (!chosen.length) throw new Error("Nothing would be left. Discard the fix instead");
+    if (!chosen.length) throw new Error("Nothing would be left. Delete the fix instead");
     if (chosen.length === all.length) store.updateIssue(id, { fix: { ...fix, approved: true, note: undefined } });
     else {
       store.updateIssue(id, { status: "waiting", keep: chosen });
@@ -495,10 +495,20 @@ const actions = {
     }
     refresh();
   },
-  discardFix(id) {
-    if (findIssue(id).status !== "fixed") throw new Error("There is no fix for this issue");
-    store.updateIssue(id, { status: "queued", fix: undefined });
-    refresh();
+  async deleteFix(id) {
+    const check = () => {
+      const issue = findIssue(id);
+      if (issue.status !== "fixed") throw new Error("There is no fix for this issue");
+      if (issue.fix.pull) throw new Error("This fix is already in a pull request");
+      if (sending) throw new Error("Wait until the pull request is sent");
+      return issue;
+    };
+    const issue = check(), { repo, number, fix } = issue;
+    // The private copy may be gone already. That must not keep the project blocked.
+    await copies.forget(repo, branchOf(issue), fix.base).catch(() => {});
+    check();
+    store.updateIssue(id, { status: "queued", fix: undefined, hint: undefined, progress: undefined });
+    say(`The fix for ${repo} #${number} was deleted. You can start on another issue.`);
   },
   setSkipped(id, skipped) {
     const issue = findIssue(id);

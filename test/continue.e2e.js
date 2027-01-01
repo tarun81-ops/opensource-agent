@@ -43,7 +43,7 @@ await check(async () => {
 
   // A pause by the person stays a pause, also after the app was closed.
   window.page.once("dialog", dialog => dialog.accept());
-  await window.page.getByRole("button", { name: "Discard" }).click();
+  await window.page.getByRole("button", { name: "Delete fix" }).click();
   const first = async () => {
     await nav("Issues");
     await window.page.locator("#issue-list").getByRole("button", { name: "Open" }).first().click();

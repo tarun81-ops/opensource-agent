@@ -207,6 +207,12 @@ function hintBox({ id, hint = "" }) {
   return make("textarea", { key: "hint", rows: 3, maxLength: 2000, value: draft.text, oninput: event => { draft.text = event.target.value; }, placeholder: "Such as: the cause is in src/cache.py, or: run the tests with tox" });
 }
 
+/** Asks first. Says whether the fix was deleted. */
+function deleteFix(issue) {
+  if (!confirm(`Delete the fix for ${place(issue)}? You cannot get it back. The issue returns to the list, and you can work on another one in this project.`)) return false;
+  return attempt(async () => { await api.deleteFix(issue.id); return true; });
+}
+
 const redoBox = issue => [
   make("h2", {}, "Write it again"),
   make("p", { className: "quiet" }, "Claude starts over from the project’s newest code and follows its rules. This fix stays until a new one is ready."),
@@ -293,7 +299,7 @@ function drawPage(fresh = false) {
   if (page === "review") {
     const issue = issueById(issueId);
     if (issue?.status !== "fixed") return go(issue ? "issue" : "issues");
-    drawReview(issue, fresh, { go, openProject, keptOpen, redoBox });
+    drawReview(issue, fresh, { go, openProject, keptOpen, redoBox, deleteFix: async issue => { if (await deleteFix(issue)) showIssuesOf(issue.repo); } });
   }
 }
 
