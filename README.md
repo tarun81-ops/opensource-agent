@@ -51,6 +51,10 @@ The issue says why. You can write a hint, such as where the cause is or how the 
 
 A finished fix can be written again too, with "Redo fix" on its page. The earlier fix stays until a new one is ready, and comes back when the new try finds nothing or is paused. A fix that is already in a pull request stays as it is.
 
+## Changing to another issue
+
+A project gets one fix at a time. Until that fix is sent, other issues of the project show which fix is in the way, and let you open it, set it aside or delete it there. "Set aside" keeps it for later. "Delete fix", also on the fix's own page, asks first, then deletes the fix and puts its issue back in the list. Deleting changes nothing on GitHub and nothing in your own project folder.
+
 ## Is it already done?
 
 "Free to fix" lists the issues nobody has a pull request for, and "Already has a pull request" the others. The app compares the texts of the open pull requests and of the issues, in both directions. When you open an issue, it also asks GitHub about that one: pull requests that were merged or closed, and those named in comments. A pull request that neither side names cannot be found this way. For a taken issue you can still write a fix, but the app asks you to read the other one first.
@@ -110,5 +114,6 @@ If you paste a link to your own fork, the app adds the original project, because
     npm run test:hint
     npm run test:continue
     npm run test:several
+    npm run test:delete
 
-The others open the real window and need the internet. The last four also need Docker, and write a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.
+The others open the real window and need the internet. The last five also need Docker, and write a fix from start to finish. `npm run test:sandbox` checks that project code really is contained.

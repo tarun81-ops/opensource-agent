@@ -17,7 +17,8 @@
     "test:fix": "npm run build && node test/fix.e2e.js",
     "test:hint": "npm run build && node test/hint.e2e.js",
     "test:continue": "npm run build && node test/continue.e2e.js",
-    "test:several": "npm run build && node test/several.e2e.js"
+    "test:several": "npm run build && node test/several.e2e.js",
+    "test:delete": "npm run build && node test/delete.e2e.js"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^6.0.1",
