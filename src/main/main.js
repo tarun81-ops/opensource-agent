@@ -20,7 +20,7 @@ import { checkText, listPulls, sendPull } from "./pulls.js";
 import { checkRepos } from "./run.js";
 import { Sandbox } from "./sandbox.js";
 import { branchOf, recheck, solve } from "./solver.js";
-import { finished, stopped, Store } from "./store.js";
+import { finished, inTheWay, stopped, Store } from "./store.js";
 import { Terminals } from "./terminals.js";
 import { readEvent, Spending, Trail } from "./trail.js";
 import { monthStart, summary } from "./usage.js";
@@ -129,7 +129,7 @@ const MAX_HINT = 2000;
 const VISIBLE = ["id", "repo", "number", "title", "body", "status", "ease", "reason", "guide", "fix", "gone", "hint", "halt"];
 const snapshot = () => ({
   repos: store.repos.map(name => ({ name, note: store.notes[name] ?? "", counts: store.counts[name] })),
-  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress), again: Boolean(issue.earlier), pulls: issue.pulls ?? [], asked: issue.asked, claim: claimOf(issue), chance: chanceOf(issue, store.counts[issue.repo]?.outside) })),
+  issues: easiestFirst(store.issues).map(issue => ({ ...Object.fromEntries(VISIBLE.map(key => [key, issue[key]])), begun: Boolean(issue.progress), again: Boolean(issue.earlier), pulls: issue.pulls ?? [], asked: issue.asked, claim: claimOf(issue), blocker: inTheWay(store.issues, issue)?.id, chance: chanceOf(issue, store.counts[issue.repo]?.outside) })),
   checking: Boolean(pause), lives: [...fixes.values()].flatMap(({ trail }) => trail ? [trail.snapshot()] : []), message, failed, settings: store.settings, name: account.name,
   ai: { use: store.ai.use, model: store.ai.model, hasKey: Boolean(store.ai.key) },
 });
@@ -461,9 +461,8 @@ const actions = {
     const issue = findIssue(id);
     if (!["queued", "stuck"].includes(issue.status)) throw new Error("This issue is not ready to fix");
     const told = checkHint(hint);
-    if (store.issues.some(item => item.repo === issue.repo && item.id !== id && !item.fix?.pull && ["solving", "waiting", "fixed"].includes(item.status))) {
-      throw new Error("Finish the other fix for this project first. The app keeps to one at a time per project.");
-    }
+    const other = inTheWay(store.issues, issue);
+    if (other) throw new Error(`This project has a fix for #${other.number}. Send it, set it aside or delete it first`);
     store.updateIssue(id, { status: "waiting", fix: undefined, halt: undefined, retry: issue.status === "stuck", ...(fresh && { progress: undefined }), hint: told });
     refresh();
     work();

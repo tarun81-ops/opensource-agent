@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { finished, stopped, Store } from "../src/main/store.js";
+import { finished, inTheWay, stopped, Store } from "../src/main/store.js";
 import { checkRepos } from "../src/main/run.js";
 
 const KEY = Buffer.alloc(32, 7);
@@ -229,4 +229,15 @@ test("work that is cut off again and again is left to the person, with its progr
   }
   assert.deepEqual(seen, ["waiting", "waiting", "waiting", "queued"]);
   assert.deepEqual(new Store(dir, KEY).issues[0].progress, { session: "s" });
+});
+
+test("a project is taken by the fix that was not sent or deleted yet", () => {
+  const issue = { ...found(1, "queued") };
+  const blocks = (status, more) => inTheWay([issue, { ...found(2, status), ...more }], issue)?.number;
+  for (const status of ["solving", "waiting", "fixed"]) assert.equal(blocks(status), 2, status);
+  for (const status of ["queued", "stuck", "skipped", "unrated"]) assert.equal(blocks(status), undefined, status);
+  assert.equal(blocks("fixed", { fix: { approved: true } }), 2);
+  assert.equal(blocks("fixed", { fix: { pull: { number: 3 } } }), undefined, "a sent fix");
+  assert.equal(blocks("fixed", { repo: "c/d" }), undefined, "another project");
+  assert.equal(inTheWay([{ ...issue, status: "fixed" }], issue), undefined, "the issue itself");
 });

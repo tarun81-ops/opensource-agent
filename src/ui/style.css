@@ -330,6 +330,8 @@ code { font: inherit; white-space: pre; tab-size: 4; padding-right: 18px; }
 .chance li { position: relative; padding: 3px 0 3px 26px; overflow-wrap: anywhere; }
 .chance li::before { content: "+" / "Speaks for it:"; position: absolute; left: 4px; color: var(--good); font-weight: 600; }
 .chance li.against::before { content: "−" / "Speaks against it:"; color: var(--warm); }
+.claim > .actions { grid-column: 1 / -1; margin: 8px 0 0; }
+.claim p > code { padding: 0; white-space: normal; }
 .claim > .sheet { grid-column: 1 / -1; margin: 10px 0 4px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 26px 0; }
 .facts li { position: relative; min-width: 0; overflow-wrap: anywhere; padding-left: 28px; display: flex; flex-direction: column; }

@@ -14,6 +14,10 @@ export const stopped = ({ keep, earlier, ...issue }) => {
   return { ...rest, status: "fixed", fix: earlier };
 };
 
+/** The fix that holds up an issue: a project gets one at a time, until it is sent, set aside or deleted. */
+export const inTheWay = (issues, { id, repo }) =>
+  issues.find(item => item.repo === repo && item.id !== id && !item.fix?.pull && (unfinished(item) || item.status === "fixed"));
+
 /** What finished work changes in its issue. When a fix was written again without success, the earlier one stays. */
 export function finished({ earlier }, { status, fix, ...result }) {
   const failed = earlier && status !== "fixed";

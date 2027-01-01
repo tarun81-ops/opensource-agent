@@ -213,6 +213,22 @@ function deleteFix(issue) {
   return attempt(async () => { await api.deleteFix(issue.id); return true; });
 }
 
+/** Shown in place of the start button while the project has another fix, with the ways to free it. */
+function blockedBox({ repo }, other) {
+  const written = other.status === "fixed";
+  return make("div", { className: "claim taken" },
+    make("div", { className: "words" }, make("strong", {}, `${repo} already has a fix, for #${other.number}`),
+      make("p", {}, ...coded(other.title)),
+      make("p", {}, written ? "A project gets one fix at a time. Set that one aside to keep it for later, or delete it, and you can start here."
+        : "A project gets one fix at a time. Pause that one to start here. If you go back to it later, it starts from the beginning.")),
+    make("div", { className: "actions" },
+      button(`Open #${other.number}`, () => openIssue(other)),
+      ...written ? [
+        button("Set it aside", () => attempt(() => api.setSkipped(other.id, true))),
+        button("Delete that fix", () => deleteFix(other)),
+      ] : [button("Pause it", () => attempt(() => api.pauseFix(other.id)))]));
+}
+
 const redoBox = issue => [
   make("h2", {}, "Write it again"),
   make("p", { className: "quiet" }, "Claude starts over from the project’s newest code and follows its rules. This fix stays until a new one is ready."),
@@ -224,14 +240,15 @@ function drawIssue() {
   const issue = issueById(issueId);
   if (!issue) return go("issues");
   const { id, status, repo, fix, begun, halt } = issue;
-  const parts = [];
-  if (status === "stuck") {
+  const parts = [], other = ["stuck", "queued"].includes(status) && issueById(issue.blocker);
+  if (other) parts.push(blockedBox(issue, other));
+  else if (status === "stuck") {
     parts.push(
       make("h2", {}, "Try again"),
       make("label", {}, "A hint for Claude, if you have one", hintBox(issue)),
       make("div", { className: "actions" }, button("Try again", () => attempt(async () => { await api.fixIssue(id, draft.text, false, issue.claim.taken); draft = {}; }), "primary")));
   }
-  if (status === "queued") parts.push(
+  if (status === "queued" && !other) parts.push(
     halt && make("p", { className: "notice", attributes: { role: "alert" } }, `The fix stopped. ${halt}`),
     begun && make("p", { className: "quiet" }, `${halt ? "It" : "A fix for this was started and then paused. It"} can go on from there.`),
     make("div", { className: "actions" }, button(begun ? "Continue the fix" : issue.claim.taken ? "Write a fix anyway" : "Write the fix", () => attempt(() => api.fixIssue(id, issue.hint, false, issue.claim.taken)), issue.claim.taken ? "outline" : "primary"),
